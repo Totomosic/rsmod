@@ -6,6 +6,7 @@ import jakarta.inject.Inject
 import kotlin.reflect.KClass
 import net.rsprot.protocol.game.outgoing.zone.payload.MapProjAnimV2
 import net.rsprot.protocol.game.outgoing.zone.payload.SoundArea
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
@@ -19,19 +20,16 @@ import org.rsmod.api.combat.weapon.scripts.WeaponAttackStylesScript
 import org.rsmod.api.combat.weapon.scripts.WeaponAttackTypesScript
 import org.rsmod.api.combat.weapon.styles.AttackStyles
 import org.rsmod.api.combat.weapon.types.AttackTypes
-import org.rsmod.api.config.refs.components
 import org.rsmod.api.config.refs.objs
 import org.rsmod.api.config.refs.params
 import org.rsmod.api.config.refs.spotanims
 import org.rsmod.api.config.refs.stats
-import org.rsmod.api.config.refs.varobjs
 import org.rsmod.api.config.refs.varps
 import org.rsmod.api.hit.plugin.NpcHitScript
 import org.rsmod.api.hit.plugin.PlayerHitScript
 import org.rsmod.api.inv.HeldOpScript
 import org.rsmod.api.inv.HeldUOpScript
 import org.rsmod.api.npc.events.NpcHitEvents
-import org.rsmod.api.obj.charges.ObjChargeManager
 import org.rsmod.api.player.events.PlayerHitEvents
 import org.rsmod.api.player.stat.hitpoints
 import org.rsmod.api.player.vars.VarPlayerIntMapSetter
@@ -44,16 +42,13 @@ import org.rsmod.api.weapons.WeaponRegistry
 import org.rsmod.api.weapons.attack
 import org.rsmod.content.other.special.weapons.configs.EyeOfAyakSpots
 import org.rsmod.content.other.special.weapons.configs.special_weapon_objs
-import org.rsmod.content.other.special.weapons.magic.EyeOfAyakCharges
-import org.rsmod.content.other.special.weapons.magic.EyeOfAyakCharges.Currency
-import org.rsmod.content.other.special.weapons.scripts.charge.EyeOfAyakCharging
+import org.rsmod.content.other.special.weapons.scripts.charge.UnlimitedWeaponCharges
 import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.PathingEntity
 import org.rsmod.game.entity.Player
 import org.rsmod.game.entity.npc.NpcMode
 import org.rsmod.game.hit.Hit
 import org.rsmod.game.inv.InvObj
-import org.rsmod.game.inv.isType
 import org.rsmod.game.type.obj.ObjTypeList
 import org.rsmod.game.type.obj.WeaponCategory
 import org.rsmod.game.type.obj.Wearpos
@@ -101,15 +96,8 @@ class EyeOfAyakTest {
                     player.placeAt(target.coords.translateZ(distance))
                     if (shadow) {
                         player.worn[Wearpos.RightHand.slot] = InvObj(objs.tumekens_shadow_uncharged)
-                        deps.objCharges.addCharges(
-                            player.worn,
-                            Wearpos.RightHand.slot,
-                            10,
-                            varobjs.tumeken_charges,
-                            20_000,
-                        )
                         player.stats[stats.magic] = 99
-                    } else equipEye(deps)
+                    } else equipEye()
                     val impacts = mutableListOf<Int>()
                     when (target) {
                         is Npc ->
@@ -178,7 +166,7 @@ class EyeOfAyakTest {
     ) =
         state.runEyeTest { deps ->
             val npc = spawnDummy()
-            equipEye(deps)
+            equipEye()
             random.next = accuracyRoll
             random.then = 5
             cast(deps, npc)
@@ -212,16 +200,9 @@ class EyeOfAyakTest {
                     combatXpMultiplier = 1000
                 }
             if (weaponName == "eye_of_ayak") {
-                equipEye(deps)
+                equipEye()
             } else {
                 player.worn[Wearpos.RightHand.slot] = InvObj(objs.tumekens_shadow_uncharged)
-                deps.objCharges.addCharges(
-                    player.worn,
-                    Wearpos.RightHand.slot,
-                    10,
-                    varobjs.tumeken_charges,
-                    20_000,
-                )
                 player.stats[stats.magic] = 99
             }
             VarPlayerIntMapSetter.set(player, varps.com_mode, comMode)
@@ -270,7 +251,7 @@ class EyeOfAyakTest {
             listOf(83 to 21, 84 to 22, 85 to 22, 86 to 22, 87 to 23, 99 to 27, 102 to 28)) {
             runEyeTest { deps ->
                 val npc = spawnDummy()
-                equipEye(deps)
+                equipEye()
                 player.setCurrentLevel(stats.magic, level)
                 random.next = HIT_ROLL
                 random.then = expected
@@ -279,7 +260,7 @@ class EyeOfAyakTest {
                 val queued = npc.pendingHits().single()
                 assertEquals(expected, queued.first.damage)
                 assertEquals(3, player.actionDelay - player.currentMapClock)
-                assertEquals(9, deps.charges.count(player.worn[Wearpos.RightHand.slot]))
+                assertEquals(0, player.worn[Wearpos.RightHand.slot]?.vars)
                 advance(ticks = queued.second)
                 assertEquals(DUMMY_HITPOINTS - expected, npc.hitpoints)
             }
@@ -289,7 +270,7 @@ class EyeOfAyakTest {
     @Test
     fun GameTestState.`accurate zero damage roll is clamped to one`() = runEyeTest { deps ->
         val npc = spawnDummy()
-        equipEye(deps)
+        equipEye()
         random.next = HIT_ROLL
         random.then = 0
         cast(deps, npc)
@@ -300,62 +281,25 @@ class EyeOfAyakTest {
     }
 
     @Test
-    fun GameTestState.`splash still consumes one charge and uses three tick attack delay`() =
+    fun GameTestState.`splash uses three tick attack delay without consuming charges`() =
         runEyeTest { deps ->
             val npc = spawnDummy()
-            equipEye(deps)
+            equipEye()
             random.next = MISS_ROLL
             cast(deps, npc)
             val queued = npc.pendingHits().single()
             assertEquals(0, queued.first.damage)
             assertEquals(3, player.actionDelay - player.currentMapClock)
-            assertEquals(9, deps.charges.count(player.worn[Wearpos.RightHand.slot]))
+            assertEquals(0, player.worn[Wearpos.RightHand.slot]?.vars)
             advance(ticks = queued.second)
             assertEquals(DUMMY_HITPOINTS, npc.hitpoints)
         }
 
     @Test
-    fun GameTestState.`last charge fires and changes the staff to its uncharged form`() =
-        runEyeTest { deps ->
-            val npc = spawnDummy()
-            equipEye(deps, count = 1, currency = Currency.DemonTears)
-            random.next = HIT_ROLL
-            random.then = 5
-            cast(deps, npc)
-            assertTrue(
-                player.worn[Wearpos.RightHand.slot].isType(
-                    special_weapon_objs.eye_of_ayak_uncharged
-                )
-            )
-            assertEquals(0, deps.charges.count(player.worn[Wearpos.RightHand.slot]))
-            val queued = npc.pendingHits().single()
-            advance(ticks = queued.second)
-            assertEquals(DUMMY_HITPOINTS - 5, npc.hitpoints)
-        }
-
-    @Test
-    fun GameTestState.`empty charged and uncharged items cannot cast`() {
-        for (eye in
-            listOf(special_weapon_objs.eye_of_ayak, special_weapon_objs.eye_of_ayak_uncharged)) {
-            runEyeTest { deps ->
-                val npc = spawnDummy()
-                player.worn[Wearpos.RightHand.slot] = InvObj(eye)
-                cast(deps, npc)
-                assertTrue(npc.pendingHits().isEmpty())
-                assertTrue(
-                    player.worn[Wearpos.RightHand.slot].isType(
-                        special_weapon_objs.eye_of_ayak_uncharged
-                    )
-                )
-            }
-        }
-    }
-
-    @Test
     fun GameTestState.`drained magic does not produce an invalid damage range`() =
         runEyeTest { deps ->
             val npc = spawnDummy()
-            equipEye(deps)
+            equipEye()
             player.setCurrentLevel(stats.magic, 1)
             random.next = HIT_ROLL
             random.then = 0
@@ -364,154 +308,45 @@ class EyeOfAyakTest {
         }
 
     @Test
-    fun GameTestState.`player targets use the same staff formula and charge consumption`() =
+    fun GameTestState.`player targets use the same staff formula without charges`() =
         runEyeTest { deps ->
             val target = registerPlayer(CoordGrid(0, 50, 50, 0, 0))
             target.stats[stats.hitpoints] = 99
             player.placeAt(target.coords.translateZ(1))
-            equipEye(deps)
+            equipEye()
             random.next = HIT_ROLL
             random.then = 27
             cast(deps, target)
             assertEquals(27, player.vars[varps.com_maxhit])
-            assertEquals(9, deps.charges.count(player.worn[Wearpos.RightHand.slot]))
+            assertEquals(0, player.worn[Wearpos.RightHand.slot]?.vars)
             assertEquals(3, player.actionDelay - player.currentMapClock)
             advance(ticks = 5)
             assertEquals(72, target.hitpoints)
         }
 
     @Test
-    fun GameTestState.`charging with runes consumes two death and one chaos per charge`() =
-        runEyeTest { deps ->
-            player.inv[0] = InvObj(special_weapon_objs.eye_of_ayak_uncharged)
-            player.inv[1] = InvObj(objs.death_rune, 20)
-            player.inv[2] = InvObj(objs.chaos_rune, 10)
-            player.opHeldU(1, 0)
-            advance()
-            player.resumeCountDialog(4)
-            advance()
-            assertTrue(player.inv[0].isType(special_weapon_objs.eye_of_ayak))
-            assertEquals(4, deps.charges.count(player.inv[0]))
-            assertEquals(Currency.Runes, deps.charges.currency(player.inv[0]))
-            assertEquals(12, player.inv[1]?.count)
-            assertEquals(6, player.inv[2]?.count)
-        }
-
-    @Test
-    fun GameTestState.`uncharged charge option accepts demon tears one for one`() =
-        runEyeTest { deps ->
-            player.inv[0] = InvObj(special_weapon_objs.eye_of_ayak_uncharged)
-            player.inv[1] = InvObj(special_weapon_objs.demon_tear, 10)
-            player.opHeld(0, op = 3)
-            advance()
-            player.resumeCountDialog(4)
-            advance()
-            assertEquals(4, deps.charges.count(player.inv[0]))
-            assertEquals(Currency.DemonTears, deps.charges.currency(player.inv[0]))
-            assertEquals(6, player.inv[1]?.count)
-        }
-
-    @Test
-    fun GameTestState.`charge types cannot be mixed in either direction`() {
-        for (existing in Currency.entries) {
-            runEyeTest { deps ->
-                player.inv[0] = InvObj(special_weapon_objs.eye_of_ayak_uncharged)
-                deps.charges.add(player.inv, 0, 10, existing)
-                player.inv[1] = InvObj(special_weapon_objs.demon_tear, 10)
-                player.inv[2] = InvObj(objs.death_rune, 20)
-                player.inv[3] = InvObj(objs.chaos_rune, 10)
-                player.opHeldU(if (existing == Currency.Runes) 1 else 2, 0)
-                advance()
-                player.resumeCountDialog(3)
-                advance()
-                assertEquals(10, deps.charges.count(player.inv[0]))
-                assertEquals(existing, deps.charges.currency(player.inv[0]))
-                assertEquals(10, player.inv[1]?.count)
-                assertEquals(20, player.inv[2]?.count)
-                assertEquals(10, player.inv[3]?.count)
-            }
-        }
-    }
-
-    @Test
-    fun GameTestState.`spawned charged item with zero charges can be loaded with demon tears`() =
-        runEyeTest { deps ->
-            player.inv[0] = InvObj(special_weapon_objs.eye_of_ayak)
-            player.inv[1] = InvObj(special_weapon_objs.demon_tear, 10)
-            player.opHeldU(1, 0)
-            advance()
-            player.resumeCountDialog(3)
-            advance()
-            assertEquals(3, deps.charges.count(player.inv[0]))
-            assertEquals(Currency.DemonTears, deps.charges.currency(player.inv[0]))
-            assertEquals(7, player.inv[1]?.count)
-        }
-
-    @Test
-    fun GameTestState.`cancelling charging consumes no materials`() = runEyeTest { deps ->
-        player.inv[0] = InvObj(special_weapon_objs.eye_of_ayak_uncharged)
-        player.inv[1] = InvObj(special_weapon_objs.demon_tear, 10)
-        player.opHeldU(1, 0)
-        advance()
-        player.resumeCountDialog(0)
-        advance()
-        assertTrue(player.inv[0].isType(special_weapon_objs.eye_of_ayak_uncharged))
-        assertEquals(0, deps.charges.count(player.inv[0]))
-        assertEquals(10, player.inv[1]?.count)
-    }
-
-    @Test
-    fun GameTestState.`uncharging with a full inventory preserves the staff and its charges`() =
-        runEyeTest { deps ->
-            player.inv[0] = InvObj(special_weapon_objs.eye_of_ayak_uncharged)
-            deps.charges.add(player.inv, 0, 5, Currency.Runes)
-            for (slot in 1 until player.inv.size) player.inv[slot] = InvObj(objs.shears)
-            player.opHeld(0, op = 4)
-            advance()
-            assertTrue(player.inv[0].isType(special_weapon_objs.eye_of_ayak))
-            assertEquals(5, deps.charges.count(player.inv[0]))
-            assertEquals(0, player.inv.count(objs.death_rune))
-            assertEquals(0, player.inv.count(objs.chaos_rune))
-        }
-
-    @Test
-    fun GameTestState.`fifty thousand charge limit removes only the materials actually added`() =
-        runEyeTest { deps ->
-            player.inv[0] = InvObj(special_weapon_objs.eye_of_ayak_uncharged)
-            deps.charges.add(player.inv, 0, 49_999, Currency.Runes)
-            player.inv[1] = InvObj(objs.death_rune, 20)
-            player.inv[2] = InvObj(objs.chaos_rune, 10)
-            player.opHeldU(1, 0)
-            advance()
-            player.resumeCountDialog(Int.MAX_VALUE)
-            advance()
-            assertEquals(50_000, deps.charges.count(player.inv[0]))
-            assertEquals(18, player.inv[1]?.count)
-            assertEquals(9, player.inv[2]?.count)
-        }
-
-    @Test
-    fun GameTestState.`uncharging returns the original material type and clears charges`() {
-        for (currency in Currency.entries) {
-            runEyeTest { deps ->
-                player.inv[0] = InvObj(special_weapon_objs.eye_of_ayak_uncharged)
-                deps.charges.add(player.inv, 0, 5, currency)
-                player.opHeld(0, op = 4)
-                advance()
-                player.resumePauseButton(components.chatmenu_pbutton, sub = 1)
-                advance()
-                assertTrue(player.inv[0].isType(special_weapon_objs.eye_of_ayak_uncharged))
-                assertEquals(0, deps.charges.count(player.inv[0]))
-                if (currency == Currency.Runes) {
-                    assertEquals(10, player.inv.count(objs.death_rune))
-                    assertEquals(5, player.inv.count(objs.chaos_rune))
-                    assertEquals(0, player.inv.count(special_weapon_objs.demon_tear))
-                } else {
-                    assertEquals(5, player.inv.count(special_weapon_objs.demon_tear))
-                    assertEquals(0, player.inv.count(objs.death_rune))
-                    assertEquals(0, player.inv.count(objs.chaos_rune))
+    fun GameTestState.`empty Eye and Shadow forms cast with the same bonuses and never deplete`() {
+        for (variants in
+            listOf(
+                listOf(special_weapon_objs.eye_of_ayak, special_weapon_objs.eye_of_ayak_uncharged),
+                listOf(objs.tumekens_shadow, objs.tumekens_shadow_uncharged),
+            )) {
+            val maxHits = mutableListOf<Int>()
+            for (item in variants) runEyeTest { deps ->
+                val npc = spawnDummy()
+                player.worn[3] = InvObj(item)
+                player.stats[stats.magic] = 99
+                repeat(4) {
+                    random.next = 0
+                    random.then = 5
+                    cast(deps, npc)
                 }
+                assertEquals(4, npc.pendingHits().size)
+                assertEquals(InvObj(item), player.worn[3])
+                assertEquals("Wield", deps.objTypes[item].iop[1])
+                maxHits += player.vars[varps.com_maxhit]
             }
+            assertEquals(maxHits.first(), maxHits.last())
         }
     }
 
@@ -521,15 +356,8 @@ class EyeOfAyakTest {
         return npc
     }
 
-    private fun GameTestScope.equipEye(
-        deps: EyeTestDependencies,
-        count: Int = 10,
-        currency: Currency = Currency.Runes,
-    ) {
-        player.inv[0] = InvObj(special_weapon_objs.eye_of_ayak_uncharged)
-        deps.charges.add(player.inv, 0, count, currency)
-        player.worn[Wearpos.RightHand.slot] = player.inv[0]
-        player.inv[0] = null
+    private fun GameTestScope.equipEye() {
+        player.worn[Wearpos.RightHand.slot] = InvObj(special_weapon_objs.eye_of_ayak_uncharged)
         player.stats[stats.magic] = 99
     }
 
@@ -570,7 +398,7 @@ class EyeOfAyakTest {
             PlayerHitScript::class,
             WeaponAttackStylesScript::class,
             WeaponAttackTypesScript::class,
-            EyeOfAyakCharging::class,
+            UnlimitedWeaponCharges::class,
             HeldOpScript::class,
             HeldUOpScript::class,
             testBody = testBody,
@@ -580,11 +408,9 @@ class EyeOfAyakTest {
     @Inject
     constructor(
         val registry: WeaponRegistry,
-        val charges: EyeOfAyakCharges,
         val objTypes: ObjTypeList,
         val types: AttackTypes,
         val styles: AttackStyles,
-        val objCharges: ObjChargeManager,
         val zoneUpdates: ZoneUpdateMap,
     )
 

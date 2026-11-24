@@ -103,6 +103,7 @@ public sealed class PathingEntity {
 
     public var lastProcessedZone: ZoneKey = ZoneKey.NULL
     public var lastProcessedCoord: CoordGrid = CoordGrid.NULL
+    public var teleportSerial: Int = 0
     public var pendingTeleport: Boolean = false
     public var pendingTelejump: Boolean = false
     public var pendingStepCount: Int = 0

@@ -157,6 +157,8 @@ internal object ParamBuilds : ParamBuilder() {
         build<SynthType>("equipment_sound") { default = synths.default_equipment }
 
         build<Int>("attack_range") { default = 1 }
+        build<Int>("attackrate_stance4") { default = 0 }
+        build<Int>("attack_style_stance4") { default = 0 }
         build<SeqType>("attack_anim_stance1")
         build<SeqType>("attack_anim_stance2")
         build<SeqType>("attack_anim_stance3")

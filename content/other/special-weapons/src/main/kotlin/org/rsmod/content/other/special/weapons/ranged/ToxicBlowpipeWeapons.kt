@@ -3,7 +3,6 @@ package org.rsmod.content.other.special.weapons.ranged
 import jakarta.inject.Inject
 import org.rsmod.api.combat.commons.CombatAttack
 import org.rsmod.api.combat.commons.styles.RangedAttackStyle
-import org.rsmod.api.combat.manager.RangedAmmoManager
 import org.rsmod.api.config.refs.objs
 import org.rsmod.api.config.refs.params
 import org.rsmod.api.config.refs.projanims
@@ -11,8 +10,6 @@ import org.rsmod.api.config.refs.stats
 import org.rsmod.api.config.refs.synths
 import org.rsmod.api.player.protect.ProtectedAccess
 import org.rsmod.api.player.righthand
-import org.rsmod.api.player.worn.Blowpipe
-import org.rsmod.api.random.GameRandom
 import org.rsmod.api.specials.SpecialAttackManager
 import org.rsmod.api.specials.SpecialAttackMap
 import org.rsmod.api.specials.SpecialAttackRepository
@@ -32,14 +29,10 @@ import org.rsmod.game.type.obj.ObjTypeList
 
 class ToxicBlowpipeWeapons
 @Inject
-constructor(
-    private val objTypes: ObjTypeList,
-    private val ammunition: RangedAmmoManager,
-    private val damageRandom: GameRandom,
-    private val weaponManager: WeaponAttackManager,
-) : WeaponMap, SpecialAttackMap {
+constructor(private val objTypes: ObjTypeList, private val weaponManager: WeaponAttackManager) :
+    WeaponMap, SpecialAttackMap {
     override fun WeaponRepository.register(manager: WeaponAttackManager) {
-        val weapon = ToxicBlowpipe(manager, objTypes, ammunition, damageRandom)
+        val weapon = ToxicBlowpipe(manager, objTypes)
         register(objs.toxic_blowpipe, weapon)
         register(objs.toxic_blowpipe_uncharged, weapon)
         register(objs.blazing_blowpipe, weapon)
@@ -47,9 +40,10 @@ constructor(
     }
 
     override fun SpecialAttackRepository.register(manager: SpecialAttackManager) {
-        val weapon = ToxicBlowpipe(weaponManager, objTypes, ammunition, damageRandom)
+        val weapon = ToxicBlowpipe(weaponManager, objTypes)
         val special = ToxicBlowpipeSpecial(weapon)
         registerRanged(objs.toxic_blowpipe, special)
+        registerRanged(objs.toxic_blowpipe_uncharged, special)
     }
 
     private class ToxicBlowpipeSpecial(private val weapon: ToxicBlowpipe) : RangedSpecialAttack {
@@ -67,8 +61,6 @@ constructor(
     private class ToxicBlowpipe(
         private val manager: WeaponAttackManager,
         private val objTypes: ObjTypeList,
-        private val ammunition: RangedAmmoManager,
-        private val damageRandom: GameRandom,
     ) : RangedWeapon {
         override suspend fun ProtectedAccess.attack(
             target: Npc,
@@ -92,14 +84,7 @@ constructor(
             special: Boolean = false,
         ): Boolean {
             val obj = player.righthand ?: return false
-            val scales = Blowpipe.scales(obj)
-            val darts = Blowpipe.darts(obj)
-            val dart = Blowpipe.dartType(obj)
-            if (scales == 0 || darts == 0 || dart == null) {
-                mes("Your blowpipe needs Zulrah's scales and unpoisoned darts before it can fire.")
-                manager.stopCombat(this)
-                return false
-            }
+            val dart = objs.dragon_dart
             val dartType = objTypes[dart]
             val travel = dartType.paramOrNull(params.proj_travel)
             if (travel == null) {
@@ -127,7 +112,6 @@ constructor(
                 )
             val (serverDelay, clientDelay) = projectile.rangedDurations
 
-            // Roll while the equipped weapon still contains its dart, including the last shot.
             val damage =
                 manager.rollRangedDamage(
                     this,
@@ -141,20 +125,7 @@ constructor(
             manager.giveCombatXp(this, target, attack, damage)
             manager.queueRangedHit(this, target, dartType, damage, clientDelay, serverDelay)
 
-            val useDart = ammunition.useStoredAmmo(player, dartType, target.coords, serverDelay)
-            val useScale = damageRandom.of(3) != 0
-            val remainingScales = scales - if (useScale) 1 else 0
-            val remainingDarts = darts - if (useDart) 1 else 0
-            player.righthand = Blowpipe.withAmmo(obj, remainingScales, dart, remainingDarts)
-            if (remainingScales == 0 || remainingDarts == 0) {
-                mes(
-                    if (remainingScales == 0) "Your blowpipe has run out of scales."
-                    else "Your blowpipe has run out of darts."
-                )
-                manager.stopCombat(this)
-            } else {
-                manager.continueCombat(this, target)
-            }
+            manager.continueCombat(this, target)
             return true
         }
     }

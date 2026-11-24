@@ -21,7 +21,6 @@ import org.rsmod.api.combat.weapon.scripts.WeaponAttackStylesScript
 import org.rsmod.api.combat.weapon.scripts.WeaponAttackTypesScript
 import org.rsmod.api.combat.weapon.styles.AttackStyles
 import org.rsmod.api.combat.weapon.types.AttackTypes
-import org.rsmod.api.config.refs.components
 import org.rsmod.api.config.refs.npcs
 import org.rsmod.api.config.refs.objs
 import org.rsmod.api.config.refs.params
@@ -52,7 +51,7 @@ import org.rsmod.api.testing.scope.GameTestScope
 import org.rsmod.api.weapons.WeaponModule
 import org.rsmod.api.weapons.WeaponRegistry
 import org.rsmod.api.weapons.attack
-import org.rsmod.content.other.special.weapons.scripts.charge.ToxicBlowpipeCharging
+import org.rsmod.content.other.special.weapons.scripts.charge.UnlimitedWeaponCharges
 import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.PathingEntity
 import org.rsmod.game.entity.Player
@@ -74,7 +73,7 @@ class ToxicBlowpipeTest {
         "1000, 500, 10, true",
         "500, 0, 10, true",
         "499, 499, 10, false",
-        "1000, 1000, 0, false",
+        "1000, 500, 0, true",
     )
     fun `combat deducts fifty percent energy only when the special fires`(
         initialEnergy: Int,
@@ -98,13 +97,8 @@ class ToxicBlowpipeTest {
             advance()
             assertEquals(remainingEnergy, player.vars[varps.sa_energy])
             assertEquals(if (specialFires) 53 else 50, player.hitpoints)
-            if (scales > 0) {
-                assertEquals(1, npc.pendingHits().size)
-                assertEquals(9, Blowpipe.darts(player.righthand))
-            } else {
-                assertTrue(npc.pendingHits().isEmpty())
-                assertEquals(10, Blowpipe.darts(player.righthand))
-            }
+            assertEquals(1, npc.pendingHits().size)
+            assertEquals(Blowpipe.CAPACITY, Blowpipe.darts(player.righthand))
         }
 
     @Test
@@ -194,8 +188,8 @@ class ToxicBlowpipeTest {
                 assertEquals(1 + special.endTime / 30, hits.last().second)
                 assertEquals(hits.first().second + if (distance > 1) 1 else 0, hits.last().second)
             }
-            assertEquals(8, Blowpipe.darts(player.righthand))
-            assertEquals(8, Blowpipe.scales(player.righthand))
+            assertEquals(Blowpipe.CAPACITY, Blowpipe.darts(player.righthand))
+            assertEquals(Blowpipe.CAPACITY, Blowpipe.scales(player.righthand))
             val sound =
                 checkNotNull(deps.zoneUpdates[ZoneKey.from(player.coords)])
                     .filterIsInstance<SoundArea>()
@@ -267,8 +261,7 @@ class ToxicBlowpipeTest {
                 equip()
                 random.next = if (damage == 0) 9999 else 0
                 if (damage > 0) random.then = damage
-                random.then = 4
-                random.then = 1
+                random.then = 0 // Player defend sound at impact.
 
                 assertTrue(useSpecial(deps, target))
                 assertEquals(healedHp, player.hitpoints)
@@ -303,8 +296,7 @@ class ToxicBlowpipeTest {
                 assertTrue(threshold > chance(1.99))
                 random.next = threshold - if (miss) 0 else 1
                 if (!miss) random.then = 7
-                random.then = 4
-                random.then = 1
+                random.then = 0 // Player defend sound at impact.
                 assertTrue(useSpecial(deps, npc))
                 assertEquals(if (miss) 0 else 7, npc.pendingHits().single().first.damage)
             }
@@ -312,7 +304,7 @@ class ToxicBlowpipeTest {
     }
 
     @Test
-    fun GameTestState.`special boosts max hit by fifty percent including the last dart`() =
+    fun GameTestState.`special boosts max hit by fifty percent with unlimited dragon darts`() =
         runBlowpipeTest { deps ->
             val npc =
                 spawnNpc(
@@ -334,46 +326,12 @@ class ToxicBlowpipeTest {
                     1.0,
                     0,
                 )
-            random.next = 4 // No accuracy or damage roll on a max hit dummy.
-            random.then = 1
+            random.next = 0 // No accuracy or damage roll on a max hit dummy.
             assertTrue(useSpecial(deps, npc))
             assertEquals(20, base)
             assertEquals(30, npc.pendingHits().single().first.damage)
-            assertEquals(0, Blowpipe.darts(player.righthand))
+            assertEquals(Blowpipe.CAPACITY, Blowpipe.darts(player.righthand))
         }
-
-    @Test
-    fun GameTestState
-        .`special refuses missing ammunition without requesting an energy deduction`() {
-        for ((scales, darts) in listOf(10 to 0, 0 to 10)) {
-            runBlowpipeTest { deps ->
-                val npc = spawnDummy()
-                equip(scales = scales, darts = darts)
-                val original = player.righthand
-                assertFalse(useSpecial(deps, npc))
-                assertEquals(original, player.righthand)
-                assertTrue(npc.pendingHits().isEmpty())
-                assertTrue(
-                    deps.zoneUpdates[ZoneKey.from(player.coords)]?.toList().orEmpty().none {
-                        it is SoundArea || it is MapProjAnimV2
-                    }
-                )
-            }
-        }
-    }
-
-    private fun GameTestScope.useSpecial(
-        deps: Dependencies,
-        target: PathingEntity,
-        style: RangedAttackStyle = RangedAttackStyle.Rapid,
-    ): Boolean {
-        val obj = checkNotNull(player.righthand)
-        val special = checkNotNull(deps.specials[obj]) as SpecialAttack.Ranged
-        val attack = CombatAttack.Ranged(obj, RangedAttackType.Light, style)
-        var activated = false
-        player.withProtectedAccess { activated = special.attack(this, target, attack) }
-        return activated
-    }
 
     @ParameterizedTest
     @CsvSource("1, 0", "1, 9999", "5, 0", "5, 9999")
@@ -398,8 +356,7 @@ class ToxicBlowpipeTest {
                     equip(pipe = pipe)
                     random.next = accuracyRoll
                     if (accuracyRoll == 0) random.then = 5 // Damage on a hit.
-                    random.then = 4 // No ground drop.
-                    random.then = 1 // Consume a scale.
+                    random.then = 0 // Player defend sound at impact.
 
                     shoot(deps, target)
 
@@ -525,173 +482,11 @@ class ToxicBlowpipeTest {
             assertEquals(1000, player.vars[varps.sa_energy])
             assertEquals(firingTile, player.coords)
             assertEquals(7, npc.pendingHits().single().first.damage)
-            assertEquals(9, Blowpipe.darts(player.righthand))
-            assertEquals(9, Blowpipe.scales(player.righthand))
+            assertEquals(Blowpipe.CAPACITY, Blowpipe.darts(player.righthand))
+            assertEquals(Blowpipe.CAPACITY, Blowpipe.scales(player.righthand))
             assertEquals(5, player.quiver?.count)
             assertEquals(2, player.actionDelay - player.currentMapClock)
         }
-
-    @Test
-    fun GameTestState
-        .`all dart strengths stack with the blowpipe and quiver bonuses are ignored`() =
-        runBlowpipeTest { deps ->
-            player.quiver = InvObj(objs.dragon_arrow, 100)
-            for ((dart, strength) in
-                listOf(
-                    objs.bronze_dart to 1,
-                    objs.iron_dart to 2,
-                    objs.steel_dart to 3,
-                    objs.black_dart to 6,
-                    objs.mithril_dart to 9,
-                    objs.adamant_dart to 17,
-                    objs.rune_dart to 26,
-                    objs.dragon_dart to 35,
-                    objs.amethyst_dart to 28,
-                )) {
-                equip(dart = dart)
-                val bonus = deps.bonuses.calculate(player)
-                assertEquals(20 + strength, bonus.rangedStr)
-                assertEquals(30, bonus.offRange)
-            }
-        }
-
-    @Test
-    fun GameTestState
-        .`darts can be loaded before or after scales and every unpoisoned dart works`() {
-        for ((index, dart) in Blowpipe.dartTypes.withIndex()) {
-            runBlowpipeTest {
-                player.inv[0] = InvObj(objs.toxic_blowpipe_uncharged)
-                player.inv[1] = InvObj(objs.zulrahs_scales, 20)
-                player.inv[2] = InvObj(dart, 10)
-                val first = if (index % 2 == 0) 1 else 2
-                player.opHeldU(first, 0)
-                advance()
-                player.opHeldU(0, if (first == 1) 2 else 1)
-                advance()
-                assertTrue(player.inv[0].isType(objs.toxic_blowpipe))
-                assertEquals(20, Blowpipe.scales(player.inv[0]))
-                assertEquals(10, Blowpipe.darts(player.inv[0]))
-                assertEquals(dart.id, Blowpipe.dartType(player.inv[0])?.id)
-                assertNull(player.inv[1])
-                assertNull(player.inv[2])
-            }
-        }
-    }
-
-    @Test
-    fun GameTestState
-        .`both capacities are enforced without losing excess materials or sign bits`() =
-        runBlowpipeTest {
-            player.inv[0] = InvObj(objs.blazing_blowpipe_uncharged)
-            player.inv[1] = InvObj(objs.zulrahs_scales, 20_000)
-            player.inv[2] = InvObj(objs.amethyst_dart, 20_000)
-            player.opHeldU(1, 0)
-            advance()
-            player.opHeldU(2, 0)
-            advance()
-            val full = player.inv[0]
-            assertTrue(full.isType(objs.blazing_blowpipe))
-            assertEquals(16_383, Blowpipe.scales(full))
-            assertEquals(16_383, Blowpipe.darts(full))
-            assertEquals(objs.amethyst_dart.id, Blowpipe.dartType(full)?.id)
-            assertEquals(3617, player.inv[1]?.count)
-            assertEquals(3617, player.inv[2]?.count)
-            player.opHeldU(1, 0)
-            advance()
-            player.opHeldU(2, 0)
-            advance()
-            assertEquals(full, player.inv[0])
-            assertEquals(3617, player.inv[1]?.count)
-            assertEquals(3617, player.inv[2]?.count)
-        }
-
-    @Test
-    fun GameTestState.`switching darts requires unloading and preserves the scales`() =
-        runBlowpipeTest {
-            player.inv[0] = loaded(scales = 20, dart = objs.rune_dart, darts = 10)
-            player.inv[1] = InvObj(objs.dragon_dart, 5)
-            val original = player.inv[0]
-            player.opHeldU(1, 0)
-            advance()
-            assertEquals(original, player.inv[0])
-            assertEquals(5, player.inv[1]?.count)
-
-            unload()
-            assertEquals(20, Blowpipe.scales(player.inv[0]))
-            assertEquals(0, Blowpipe.darts(player.inv[0]))
-            assertEquals(10, player.inv.count(objs.rune_dart))
-            player.opHeldU(1, 0)
-            advance()
-            assertEquals(objs.dragon_dart.id, Blowpipe.dartType(player.inv[0])?.id)
-            assertEquals(5, Blowpipe.darts(player.inv[0]))
-        }
-
-    @Test
-    fun GameTestState.`poisoned darts are rejected without changing either item`() =
-        runBlowpipeTest { deps ->
-            player.inv[0] = InvObj(objs.toxic_blowpipe_uncharged)
-            player.inv[1] = InvObj(checkNotNull(deps.objTypes[812]), 5)
-            val original = player.inv[0]
-            player.opHeldU(1, 0)
-            advance()
-            assertEquals(original, player.inv[0])
-            assertEquals(5, player.inv[1]?.count)
-        }
-
-    @Test
-    fun GameTestState.`uncharge refunds every stored dart and scale and preserves cosmetics`() =
-        runBlowpipeTest {
-            player.inv[0] = loaded(pipe = objs.blazing_blowpipe, scales = 40, darts = 30)
-            unload(scales = true)
-            assertTrue(player.inv[0].isType(objs.blazing_blowpipe_uncharged))
-            assertEquals(0, player.inv[0]?.vars)
-            assertEquals(40, player.inv.count(objs.zulrahs_scales))
-            assertEquals(30, player.inv.count(objs.dragon_dart))
-        }
-
-    @Test
-    fun GameTestState.`cancelled uncharge keeps all resources`() = runBlowpipeTest {
-        player.inv[0] = loaded()
-        val original = player.inv[0]
-        unload(cancel = true)
-        assertEquals(original, player.inv[0])
-        assertEquals(0, player.inv.count(objs.zulrahs_scales))
-        assertEquals(0, player.inv.count(objs.dragon_dart))
-    }
-
-    @Test
-    fun GameTestState.`full inventory prevents unloading or uncharging without losing charges`() =
-        runBlowpipeTest {
-            player.inv[0] = loaded()
-            for (slot in 1..27) player.inv[slot] = InvObj(objs.bones)
-            val original = player.inv[0]
-            unload()
-            assertEquals(original, player.inv[0])
-            unload(scales = true)
-            assertEquals(original, player.inv[0])
-        }
-
-    @Test
-    fun GameTestState.`check reports stored ammo`() = runBlowpipeTest {
-        player.inv[0] = loaded(scales = 20, dart = objs.rune_dart, darts = 10)
-        player.opHeld(0, op = 3)
-        advance()
-        assertMessageSent("Your blowpipe contains 20 Zulrah's scales and 10 Rune dart.")
-    }
-
-    @Test
-    fun GameTestState.`firing requires both scales and loaded darts`() {
-        for ((scales, darts) in listOf(0 to 0, 10 to 0, 0 to 10)) {
-            runBlowpipeTest { deps ->
-                val npc = spawnDummy()
-                equip(scales = scales, darts = darts)
-                val original = player.righthand
-                shoot(deps, npc)
-                assertTrue(npc.pendingHits().isEmpty())
-                assertEquals(original, player.righthand)
-            }
-        }
-    }
 
     @Test
     fun GameTestState.`rapid fires a loaded dart and retains the weapon and quiver`() =
@@ -704,8 +499,8 @@ class ToxicBlowpipeTest {
             val hit = npc.pendingHits().single()
             assertEquals(7, hit.first.damage)
             assertEquals(2, player.actionDelay - player.currentMapClock)
-            assertEquals(9, Blowpipe.scales(player.righthand))
-            assertEquals(9, Blowpipe.darts(player.righthand))
+            assertEquals(Blowpipe.CAPACITY, Blowpipe.scales(player.righthand))
+            assertEquals(Blowpipe.CAPACITY, Blowpipe.darts(player.righthand))
             assertTrue(player.righthand.isType(objs.toxic_blowpipe))
             assertEquals(5, player.quiver?.count)
             advance(ticks = hit.second)
@@ -726,103 +521,16 @@ class ToxicBlowpipeTest {
     }
 
     @Test
-    fun GameTestState.`misses still consume ammunition and scale charges`() =
+    fun GameTestState.`misses preserve unlimited ammunition and scales`() =
         runBlowpipeTest { deps ->
             val npc = spawnDummy()
             equip()
             random.next = 9_999
-            random.then = 4 // No ground drop.
-            random.then = 1 // Consume a scale.
+            random.then = 0 // Player defend sound at impact.
             shoot(deps, npc)
             assertEquals(0, npc.pendingHits().single().first.damage)
-            assertEquals(9, Blowpipe.scales(player.righthand))
-            assertEquals(9, Blowpipe.darts(player.righthand))
-        }
-
-    @Test
-    fun GameTestState.`scale consumption saves one of three rolls and consumes on the other two`() =
-        runBlowpipeTest { deps ->
-            val npc = spawnDummy()
-            equip()
-            for ((roll, expected) in listOf(0 to 10, 1 to 9, 2 to 8)) {
-                rollShot(damage = 1, scaleRoll = roll)
-                shoot(deps, npc)
-                assertEquals(expected, Blowpipe.scales(player.righthand))
-            }
-            assertEquals(7, Blowpipe.darts(player.righthand))
-        }
-
-    @Test
-    fun GameTestState.`Avas assembler conserves loaded darts independently of scales`() =
-        runBlowpipeTest { deps ->
-            val npc = spawnDummy()
-            equip()
-            player.back = InvObj(objs.avas_assembler)
-            random.next = 0 // Accuracy.
-            random.then = 3 // Damage.
-            random.then = 0 // Ava's conserves the dart.
-            random.then = 1 // Consume a scale.
-            shoot(deps, npc)
-            assertEquals(10, Blowpipe.darts(player.righthand))
-            assertEquals(9, Blowpipe.scales(player.righthand))
-
-            random.next = 0
-            random.then = 3
-            random.then = 99 // Ava's fails to conserve the dart.
-            random.then = 4 // No ground drop.
-            random.then = 0 // Save the scale.
-            shoot(deps, npc)
-            assertEquals(9, Blowpipe.darts(player.righthand))
-            assertEquals(9, Blowpipe.scales(player.righthand))
-        }
-
-    @Test
-    fun GameTestState.`last dart contributes to max hit and leftover scales remain available`() =
-        runBlowpipeTest { deps ->
-            val npc = spawnDummy()
-            equip(darts = 1)
-            val maxHit =
-                deps.attacks.calculateRangedMaxHit(
-                    player,
-                    npc,
-                    RangedAttackType.Light,
-                    RangedAttackStyle.Rapid,
-                    1.0,
-                    0,
-                )
-            assertEquals(20, maxHit)
-            rollShot(damage = maxHit)
-            shoot(deps, npc)
-            assertEquals(maxHit, npc.pendingHits().single().first.damage)
-            assertEquals(0, Blowpipe.darts(player.righthand))
-            assertEquals(9, Blowpipe.scales(player.righthand))
-            assertEquals(20, deps.bonuses.rangedStrengthBonus(player))
-        }
-
-    @Test
-    fun GameTestState.`last scale does not discard leftover darts and blocks the next shot`() =
-        runBlowpipeTest { deps ->
-            val npc = spawnDummy()
-            equip(scales = 1)
-            rollShot(damage = 3)
-            shoot(deps, npc)
-            assertEquals(0, Blowpipe.scales(player.righthand))
-            assertEquals(9, Blowpipe.darts(player.righthand))
-            assertEquals(objs.dragon_dart.id, Blowpipe.dartType(player.righthand)?.id)
-            shoot(deps, npc)
-            assertEquals(1, npc.pendingHits().size)
-        }
-
-    @Test
-    fun GameTestState.`exhausting both resources restores the correct empty cosmetic`() =
-        runBlowpipeTest { deps ->
-            val npc = spawnDummy()
-            equip(pipe = objs.blazing_blowpipe, scales = 1, darts = 1)
-            rollShot(damage = 2)
-            shoot(deps, npc)
-            assertTrue(player.righthand.isType(objs.blazing_blowpipe_uncharged))
-            assertEquals(0, player.righthand?.vars)
-            assertEquals(1, npc.pendingHits().size)
+            assertEquals(Blowpipe.CAPACITY, Blowpipe.scales(player.righthand))
+            assertEquals(Blowpipe.CAPACITY, Blowpipe.darts(player.righthand))
         }
 
     @Test
@@ -840,19 +548,82 @@ class ToxicBlowpipeTest {
             assertEquals(94, target.hitpoints)
         }
 
-    private fun GameTestScope.unload(scales: Boolean = false, cancel: Boolean = false) {
-        player.opHeld(0, op = 4)
-        advance()
-        val option = if (cancel) 3 else if (scales) 2 else 1
-        player.resumePauseButton(components.chatmenu_pbutton, sub = option)
-        advance()
+    @Test
+    fun GameTestState.`empty and previously loaded blowpipes always fire unlimited dragon darts`() {
+        for (pipe in
+            listOf(
+                objs.toxic_blowpipe,
+                objs.toxic_blowpipe_uncharged,
+                objs.blazing_blowpipe,
+                objs.blazing_blowpipe_uncharged,
+            )) {
+            for (stored in listOf(0, 12345)) runBlowpipeTest { deps ->
+                val npc = spawnDummy()
+                equip(pipe = pipe)
+                val original = InvObj(pipe, vars = stored)
+                player.righthand = original
+                val quiver = InvObj(objs.bronze_arrow, 7)
+                player.quiver = quiver
+                assertEquals(objs.dragon_dart, Blowpipe.dartType(original))
+                assertEquals(
+                    if (pipe == objs.blazing_blowpipe || pipe == objs.blazing_blowpipe_uncharged) 58
+                    else 55,
+                    deps.bonuses.rangedStrengthBonus(player),
+                )
+                repeat(4) {
+                    rollShot(5)
+                    shoot(deps, npc)
+                }
+                assertEquals(original, player.righthand)
+                assertEquals(quiver, player.quiver)
+                assertEquals(4, npc.pendingHits().size)
+                val projectiles =
+                    checkNotNull(deps.zoneUpdates[ZoneKey.from(player.coords)])
+                        .filterIsInstance<MapProjAnimV2>()
+                assertTrue(
+                    projectiles.all {
+                        it.id == deps.objTypes[objs.dragon_dart].param(params.proj_travel).id
+                    }
+                )
+                assertEquals("Wield", deps.objTypes[pipe].iop[1])
+                assertTrue(deps.objTypes[pipe].iop.none { it == "Load" || it == "Unload" })
+                if (pipe == objs.toxic_blowpipe || pipe == objs.toxic_blowpipe_uncharged) {
+                    assertTrue(useSpecial(deps, npc))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun GameTestState.`using loading materials spends nothing and never changes the weapon`() =
+        runBlowpipeTest {
+            player.inv[0] = InvObj(objs.toxic_blowpipe_uncharged)
+            player.inv[1] = InvObj(objs.zulrahs_scales, 100)
+            player.inv[2] = InvObj(objs.bronze_dart, 100)
+            val before = (0..2).map { player.inv[it] }
+            player.opHeldU(1, 0)
+            advance()
+            player.opHeldU(2, 0)
+            advance()
+            assertEquals(before, (0..2).map { player.inv[it] })
+        }
+
+    private fun GameTestScope.useSpecial(
+        deps: Dependencies,
+        target: PathingEntity,
+        style: RangedAttackStyle = RangedAttackStyle.Rapid,
+    ): Boolean {
+        val obj = checkNotNull(player.righthand)
+        val special = checkNotNull(deps.specials[obj]) as SpecialAttack.Ranged
+        val attack = CombatAttack.Ranged(obj, RangedAttackType.Light, style)
+        var activated = false
+        player.withProtectedAccess { activated = special.attack(this, target, attack) }
+        return activated
     }
 
     private fun GameTestScope.rollShot(damage: Int, scaleRoll: Int = 1) {
         random.next = 0
         random.then = damage
-        random.then = 4 // The dart is consumed without a ground drop.
-        random.then = scaleRoll
     }
 
     private fun loaded(
@@ -860,7 +631,7 @@ class ToxicBlowpipeTest {
         scales: Int = 10,
         dart: ObjType = objs.dragon_dart,
         darts: Int = 10,
-    ): InvObj = Blowpipe.withAmmo(InvObj(pipe), scales, dart, darts)
+    ): InvObj = InvObj(pipe)
 
     private fun GameTestScope.equip(
         pipe: ObjType = objs.toxic_blowpipe,
@@ -919,7 +690,7 @@ class ToxicBlowpipeTest {
             PlayerHitScript::class,
             WeaponAttackStylesScript::class,
             WeaponAttackTypesScript::class,
-            ToxicBlowpipeCharging::class,
+            UnlimitedWeaponCharges::class,
             HeldOpScript::class,
             HeldUOpScript::class,
             *if (combat) arrayOf(pvnCombatScript) else emptyArray(),

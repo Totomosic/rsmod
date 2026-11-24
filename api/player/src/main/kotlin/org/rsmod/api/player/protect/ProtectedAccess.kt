@@ -323,6 +323,7 @@ public class ProtectedAccess(
             mes("Invalid teleport!", ChatType.Engine)
             return
         }
+        player.teleportSerial++
         PathingEntityCommon.telejump(player, collision, dest)
     }
 

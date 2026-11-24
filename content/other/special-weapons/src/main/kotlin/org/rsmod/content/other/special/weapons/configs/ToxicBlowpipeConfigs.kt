@@ -3,7 +3,6 @@ package org.rsmod.content.other.special.weapons.configs
 import org.rsmod.api.config.refs.categories
 import org.rsmod.api.config.refs.objs
 import org.rsmod.api.config.refs.params
-import org.rsmod.api.config.refs.varobjs
 import org.rsmod.api.type.builders.proj.ProjAnimBuilder
 import org.rsmod.api.type.editors.obj.ObjEditor
 import org.rsmod.api.type.refs.proj.ProjAnimReferences
@@ -60,19 +59,12 @@ internal object ToxicBlowpipeObjEditor : ObjEditor() {
                 weaponCategory = WeaponCategory.Thrown.id
                 param[params.attackrate] = 3
                 param[params.attackrange] = if (ascension) 6 else 5
-                val loaded = pipe == objs.toxic_blowpipe || pipe == objs.blazing_blowpipe
-                param[params.attack_ranged] = if (!loaded) 0 else if (ascension) 34 else 30
+                param[params.attack_ranged] = if (ascension) 34 else 30
                 // Dragon darts add 35 strength, bringing Ascension crossbows to 58 total.
-                param[params.ranged_strength] = if (!loaded) 0 else if (ascension) 23 else 20
-                objvar =
-                    mutableListOf(
-                        varobjs.snakeboss_blowpipe_darrtype,
-                        varobjs.snakeboss_blowpipe_dartcount,
-                        varobjs.snakeboss_blowpipe_flakes,
-                    )
-                iop2 = if (loaded) "Wield" else "Check"
-                iop3 = if (loaded) "Check" else "Load"
-                iop4 = "Unload"
+                param[params.ranged_strength] = if (ascension) 23 else 20
+                iop2 = "Wield"
+                iop3 = "Check"
+                iop4 = ""
                 iop5 = "Drop"
             }
         }

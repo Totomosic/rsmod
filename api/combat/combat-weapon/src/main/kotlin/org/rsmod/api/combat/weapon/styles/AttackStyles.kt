@@ -5,6 +5,7 @@ import jakarta.inject.Inject
 import org.rsmod.api.combat.commons.styles.AttackStyle
 import org.rsmod.api.combat.weapon.righthand
 import org.rsmod.api.combat.weapon.styles.configs.style_enums
+import org.rsmod.api.config.refs.params
 import org.rsmod.api.config.refs.varps
 import org.rsmod.game.entity.Player
 import org.rsmod.game.enums.EnumTypeMapResolver
@@ -24,6 +25,10 @@ constructor(private val objTypes: ObjTypeList, private val enumResolver: EnumTyp
     }
 
     public fun resolve(type: UnpackedObjType?, combatStance: Int): AttackStyle? {
+        if (combatStance == 3) {
+            val override = type?.param(params.attack_style_stance4) ?: 0
+            if (override != 0) return AttackStyle[override]
+        }
         val weapon = WeaponCategory.getOrUnarmed(type?.weaponCategory)
         return resolve(weapon = weapon, combatStance = combatStance)
     }

@@ -38,10 +38,20 @@ internal object TonalzticsProjBuilds : ProjAnimBuilder() {
 
 internal object TonalzticsObjEditor : ObjEditor() {
     init {
-        edit(special_weapon_objs.tonalztics_of_ralos_charged) {
-            param[params.attack_anim_stance1] = TonalzticsSeqs.charged
-            param[params.attack_anim_stance2] = TonalzticsSeqs.charged
-            param[params.attack_anim_stance4] = TonalzticsSeqs.charged
+        for (weapon in
+            listOf(
+                special_weapon_objs.tonalztics_of_ralos_charged,
+                special_weapon_objs.tonalztics_of_ralos_uncharged,
+            )) {
+            edit(weapon) {
+                param[params.attack_anim_stance1] = TonalzticsSeqs.charged
+                param[params.attack_anim_stance2] = TonalzticsSeqs.charged
+                param[params.attack_anim_stance4] = TonalzticsSeqs.charged
+                iop2 = "Wield"
+                iop3 = "Check"
+                iop5 = "Drop"
+                iop4 = ""
+            }
         }
     }
 }

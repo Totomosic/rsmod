@@ -1,15 +1,11 @@
 package org.rsmod.content.other.special.weapons.magic
 
-import jakarta.inject.Inject
 import org.rsmod.api.combat.commons.CombatAttack
-import org.rsmod.api.combat.manager.CombatChargeManager
 import org.rsmod.api.config.refs.objs
 import org.rsmod.api.config.refs.projanims
 import org.rsmod.api.config.refs.seqs
 import org.rsmod.api.config.refs.spotanims
 import org.rsmod.api.config.refs.synths
-import org.rsmod.api.config.refs.varobjs
-import org.rsmod.api.obj.charges.ObjChargeManager.Companion.isFailure
 import org.rsmod.api.player.protect.ProtectedAccess
 import org.rsmod.api.player.stat.magicLvl
 import org.rsmod.api.weapons.MagicWeapon
@@ -20,17 +16,14 @@ import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.PathingEntity
 import org.rsmod.game.entity.Player
 
-class TumekensShadowWeapons @Inject constructor(private val charges: CombatChargeManager) :
-    WeaponMap {
+class TumekensShadowWeapons : WeaponMap {
     override fun WeaponRepository.register(manager: WeaponAttackManager) {
-        register(objs.tumekens_shadow_uncharged, UnchargedTumekensShadow(manager))
-        register(objs.tumekens_shadow, TumekensShadow(manager, charges))
+        val weapon = TumekensShadow(manager)
+        register(objs.tumekens_shadow, weapon)
+        register(objs.tumekens_shadow_uncharged, weapon)
     }
 
-    private class TumekensShadow(
-        private val manager: WeaponAttackManager,
-        private val charges: CombatChargeManager,
-    ) : MagicWeapon {
+    private class TumekensShadow(private val manager: WeaponAttackManager) : MagicWeapon {
         override suspend fun ProtectedAccess.attack(
             target: Npc,
             attack: CombatAttack.Staff,
@@ -48,11 +41,6 @@ class TumekensShadowWeapons @Inject constructor(private val charges: CombatCharg
         }
 
         private fun ProtectedAccess.cast(target: PathingEntity, attack: CombatAttack.Staff) {
-            val chargeResult = charges.attemptDetractWeapon(player, varobjs.tumeken_charges)
-            if (chargeResult.isFailure()) {
-                manager.stopCombat(this)
-                return
-            }
             // Tumeken's Shadow has an attack rate of 5, unlike standard powered staves which
             // typically have a rate of 4.
             manager.setNextAttackDelay(this, 5)
@@ -91,40 +79,9 @@ class TumekensShadowWeapons @Inject constructor(private val charges: CombatCharg
                 manager.queueMagicHit(this, target, damage, clientDelay, serverDelay)
             }
 
-            if (chargeResult.fullyUncharged) {
-                manager.stopCombat(this)
-                mes("Tumeken's shadow has run out of charges.")
-                return
-            }
             manager.continueCombat(this, target)
         }
 
         private fun getMaxHit(magicLvl: Int): Int = (magicLvl / 3) + 1
-    }
-
-    private class UnchargedTumekensShadow(private val manager: WeaponAttackManager) : MagicWeapon {
-        override suspend fun ProtectedAccess.attack(
-            target: Npc,
-            attack: CombatAttack.Staff,
-        ): Boolean {
-            terminateAttack()
-            return true
-        }
-
-        override suspend fun ProtectedAccess.attack(
-            target: Player,
-            attack: CombatAttack.Staff,
-        ): Boolean {
-            terminateAttack()
-            return true
-        }
-
-        private fun ProtectedAccess.terminateAttack() {
-            mes(
-                "Tumeken's Shadow has no charges! You need to " +
-                    "charge it with soul runes and chaos runes."
-            )
-            manager.stopCombat(this)
-        }
     }
 }

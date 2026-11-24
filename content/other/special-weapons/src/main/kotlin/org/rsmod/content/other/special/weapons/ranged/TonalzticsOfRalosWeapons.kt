@@ -15,7 +15,9 @@ import org.rsmod.game.entity.Player
 
 class TonalzticsOfRalosWeapons : WeaponMap {
     override fun WeaponRepository.register(manager: WeaponAttackManager) {
-        register(special_weapon_objs.tonalztics_of_ralos_charged, Tonalztics(manager))
+        val weapon = Tonalztics(manager)
+        register(special_weapon_objs.tonalztics_of_ralos_charged, weapon)
+        register(special_weapon_objs.tonalztics_of_ralos_uncharged, weapon)
     }
 
     private class Tonalztics(private val manager: WeaponAttackManager) : RangedWeapon {

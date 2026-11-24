@@ -1,0 +1,171 @@
+package org.rsmod.content.other.special.weapons.configs
+
+import org.rsmod.api.combat.commons.styles.AttackStyle
+import org.rsmod.api.config.refs.params
+import org.rsmod.api.config.refs.stats
+import org.rsmod.api.config.refs.synths
+import org.rsmod.api.type.builders.obj.ObjBuilder
+import org.rsmod.api.type.builders.varobjbit.VarObjBitBuilder
+import org.rsmod.api.type.refs.obj.ObjReferences
+import org.rsmod.api.type.refs.seq.SeqReferences
+import org.rsmod.api.type.refs.spot.SpotanimReferences
+import org.rsmod.api.type.script.dsl.ObjPluginBuilder
+import org.rsmod.game.type.obj.WeaponCategory
+import org.rsmod.game.type.obj.Wearpos
+import org.rsmod.game.type.synth.SynthType
+
+object ArchiveWeaponObjs : ObjReferences() {
+    val zoryas_tome = find("zoryas_tome")
+    val zoryas_tome_uncharged = find("zoryas_tome_uncharged")
+    val obligator = find("obligator")
+    val obligator_uncharged = find("obligator_uncharged")
+    val astral_rune = find("astralrune")
+    val ascension_shards = find("ascension_shards")
+}
+
+object ArchiveWeaponVars : VarObjBitBuilder() {
+    val charges = build("archive_weapon_charges") { bits = 0..14 }
+}
+
+internal object ArchiveWeaponSeqs : SeqReferences() {
+    val cast = find("human_castwave_staff")
+    val stab = find("human_dhunter_lance_attack")
+    val slash = find("human_sword_slash")
+    val ready = find("human_staffready")
+    val turn = find("human_halberdturnonspot")
+    val walk = find("human_halberdwalk_f")
+    val back = find("human_halberdwalk_b")
+    val left = find("human_halberdwalk_l")
+    val right = find("human_halberdwalk_r")
+    val run = find("human_halberdrunning")
+    val staff_block = find("human_stafforb_block")
+    val sword_block = find("human_blunt_block")
+}
+
+internal object ArchiveWeaponSpots : SpotanimReferences() {
+    val cast = find("sanguinesti_staff_casting")
+    val travel = find("sanguinesti_staff_travel")
+    val impact = find("sanguinesti_staff_impact")
+}
+
+internal object ArchiveWeaponSynths {
+    val cast = synths.shadow_cast
+    val stab = SynthType(2549, "synth_2549")
+    val slash = SynthType(3551, "synth_3551")
+    val staff_equip = SynthType(2247, "synth_2247")
+    val sword_equip = SynthType(2248, "synth_2248")
+}
+
+/** Models and inventory camera values are copied from revision 233 Sang/Swift definitions. */
+internal object ArchiveWeaponBuilds : ObjBuilder() {
+    init {
+        for (charged in listOf(false, true)) {
+            build(if (charged) "zoryas_tome" else "zoryas_tome_uncharged") {
+                common("Zorya's tome", charged, true)
+                model = 35744
+                manwear = 35372
+                womanwear = 39555
+                zoom2d = 2258
+                xan2d = 552
+                yan2d = 1558
+                xof2d = -5
+                yof2d = 3
+                weight = (if (charged) 5000 else 4000).grams
+                desc = "The book is weighed down by all the knowledge it contains."
+                weaponCategory = WeaponCategory.PoweredStaff.id
+                param[params.attackrate] = 3
+                param[params.attackrange] = 7
+                param[params.statreq1_skill] = stats.magic
+                param[params.statreq1_level] = 85
+                param[params.attack_magic] = 45
+                param[params.magic_damage] = 150
+                param[params.defence_stab] = 1
+                param[params.defence_slash] = 5
+                param[params.defence_crush] = 5
+                param[params.defence_magic] = 10
+                param[params.item_prayer_bonus] = 2
+                param[params.bas_readyanim] = ArchiveWeaponSeqs.ready
+                param[params.bas_turnonspot] = ArchiveWeaponSeqs.turn
+                param[params.bas_walk_f] = ArchiveWeaponSeqs.walk
+                param[params.bas_walk_b] = ArchiveWeaponSeqs.back
+                param[params.bas_walk_l] = ArchiveWeaponSeqs.left
+                param[params.bas_walk_r] = ArchiveWeaponSeqs.right
+                param[params.bas_running] = ArchiveWeaponSeqs.run
+                param[params.defend_anim] = ArchiveWeaponSeqs.staff_block
+                param[params.equipment_sound] = ArchiveWeaponSynths.staff_equip
+            }
+            build(if (charged) "obligator" else "obligator_uncharged") {
+                common("Obligator", charged, false)
+                model = 38832
+                manwear = 38829
+                womanwear = 38827
+                zoom2d = 1040
+                xan2d = 364
+                yan2d = 1255
+                xof2d = 3
+                yof2d = 4
+                weight = 4989.grams
+                desc = "A huge mace on a writhing vine."
+                weaponCategory = WeaponCategory.Blunt.id
+                param[params.attackrate] = 5
+                param[params.attackrate_stance4] = 3
+                param[params.attack_style_stance4] = AttackStyle.AggressiveMelee.id
+                param[params.attackrange] = 1
+                param[params.statreq1_skill] = stats.attack
+                param[params.statreq1_level] = 85
+                param[params.attack_stab] = 22
+                param[params.attack_slash] = -8
+                param[params.attack_crush] = 120
+                param[params.melee_strength] = 40
+                param[params.defence_slash] = 16
+                param[params.defence_magic] = 3
+                param[params.defence_ranged] = 8
+                param[params.item_prayer_bonus] = 3
+                param[params.attack_anim_stance1] = ArchiveWeaponSeqs.stab
+                param[params.attack_anim_stance2] = ArchiveWeaponSeqs.stab
+                param[params.attack_anim_stance4] = ArchiveWeaponSeqs.slash
+                param[params.attack_sound_stance1] = ArchiveWeaponSynths.stab
+                param[params.attack_sound_stance2] = ArchiveWeaponSynths.stab
+                param[params.attack_sound_stance4] = ArchiveWeaponSynths.slash
+                param[params.defend_anim] = ArchiveWeaponSeqs.sword_block
+                param[params.equipment_sound] = ArchiveWeaponSynths.sword_equip
+            }
+        }
+        // Ascension shards use an existing shard model in this revision.
+        build("ascension_shards") {
+            name = "Ascension shards"
+            desc = "Shards of powerful crystal."
+            model = 37961
+            zoom2d = 1032
+            xan2d = 700
+            yan2d = 54
+            xof2d = -1
+            yof2d = -1
+            stackable = true
+            members = true
+            cost = 1000
+            stockmarket = true
+            iop5 = "Drop"
+        }
+    }
+
+    private fun ObjPluginBuilder.common(title: String, charged: Boolean, tome: Boolean) {
+        name = title + if (charged) "" else " (uncharged)"
+        cost = 4_000_000
+        members = true
+        wearpos = Wearpos.RightHand
+        wearpos2 = Wearpos.LeftHand
+        tradeable = !charged
+        stockmarket = !charged
+        iop2 = "Wield"
+        iop3 = "Check"
+        iop5 = "Drop"
+        val full = if (tome) ArchiveWeaponObjs.zoryas_tome else ArchiveWeaponObjs.obligator
+        val empty =
+            if (tome) ArchiveWeaponObjs.zoryas_tome_uncharged
+            else ArchiveWeaponObjs.obligator_uncharged
+        param[params.charged_variant] = full
+        param[params.uncharged_variant] = empty
+        param[params.wear_op2] = "Check"
+    }
+}

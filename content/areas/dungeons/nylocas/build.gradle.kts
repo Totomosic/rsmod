@@ -19,5 +19,7 @@ dependencies {
     integrationImplementation(projects.api.combat.combatManager)
     integrationImplementation(projects.api.areaChecker)
     integrationImplementation(libs.openrs2.cache)
+    integrationImplementation(libs.netty.buffer)
+    integrationImplementation(libs.rsprot.api)
     integrationImplementation(projects.content.areas.misc.multiways)
 }

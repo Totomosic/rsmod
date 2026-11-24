@@ -45,12 +45,36 @@ class NylocasCombatDummyTest {
     )
 
     @Test
+    fun GameTestState.`all training NPCs can be allocated by the live client protocol`() =
+        runInjectedGameTest(Dependencies::class, null, NylocasCombatDummy::class) { deps ->
+            val room = createRegion(NylocasRoom.template)
+            player.telejump(room.normal[NylocasRoom.bridge])
+            advance()
+            assertEquals(6, deps.npcs.count())
+            // Game tests normally replace NetworkScript; exercise its real RSProt allocator too.
+            val protocols = TrainingNpcProtocol.create()
+            for (npc in deps.npcs) {
+                val avatar =
+                    protocols.npcAvatarFactory.alloc(
+                        npc.slotId,
+                        npc.id,
+                        npc.level,
+                        npc.x,
+                        npc.z,
+                        0,
+                        npc.respawnDir.id,
+                    )
+                protocols.npcAvatarFactory.release(avatar)
+            }
+        }
+
+    @Test
     fun GameTestState.`each visited room gets one accessible dummy outside the barrier`() =
         runInjectedGameTest(Dependencies::class, null, NylocasCombatDummy::class) { deps ->
             val first = createRegion(NylocasRoom.template)
             player.telejump(first.normal[NylocasRoom.bridge])
             advance()
-            val dummy = deps.npcs.single()
+            val dummy = deps.npcs.single { it.visType.id == 2668 }
             assertEquals(first.normal[NylocasRoom.combatDummy], dummy.coords)
             assertEquals("Attack", dummy.visType.op[1])
             assertTrue(dummy.visType.models.isNotEmpty())
@@ -61,20 +85,67 @@ class NylocasCombatDummyTest {
             assertTrue(NylocasRoom.combatDummy.z > 4255)
             val other = registerPlayer(coords = first.normal[NylocasRoom.bridge])
             advance(ticks = 10)
-            assertEquals(1, deps.npcs.count())
+            assertEquals(6, deps.npcs.count())
             assertEquals(first.normal[NylocasRoom.combatDummy], dummy.coords)
 
             val second = createRegion(BloatExitRoom.template)
             other.telejump(second.normal[NylocasRoom.bridgeStart])
             advance()
-            assertEquals(2, deps.npcs.count())
-            assertEquals(1, deps.npcs.count { deps.regions[it.coords]?.uid == second.uid })
+            assertEquals(12, deps.npcs.count())
+            assertEquals(6, deps.npcs.count { deps.regions[it.coords]?.uid == second.uid })
             player.telejump(CoordGrid(3222, 3218, 0))
             advance()
             removeInactiveRegions()
             advance()
             assertFalse(dummy.isSlotAssigned)
-            assertEquals(1, deps.npcs.count())
+            assertEquals(6, deps.npcs.count())
+        }
+
+    @Test
+    fun GameTestState.`training targets have clear footprints and remain still after hits`() =
+        runInjectedGameTest(
+            Dependencies::class,
+            CombatModule,
+            NylocasCombatDummy::class,
+            NpcHitScript::class,
+        ) { deps ->
+            val room = createRegion(NylocasRoom.template)
+            player.telejump(room.normal[NylocasRoom.bridge])
+            advance()
+            val targets = deps.npcs.filter { it.visType.id != 2668 }
+            assertEquals(listOf(1, 1, 1, 2, 3), targets.map { it.size }.sorted())
+            val small = targets.filter { it.size == 1 }.sortedBy { it.coords.z }
+            assertEquals(
+                listOf(4260, 4261, 4262),
+                small.map { deps.regions.normalizeCoords(it.coords).z },
+            )
+            assertEquals(1, small.map { it.coords.x }.distinct().size)
+            val blocked =
+                CollisionFlag.LOC or CollisionFlag.BLOCK_WALK or CollisionFlag.GROUND_DECOR
+            for (npc in targets) {
+                val origin = npc.coords
+                for (dx in 0 until npc.size) {
+                    for (dz in 0 until npc.size) {
+                        assertEquals(0, deps.collision[origin.translate(dx, dz)] and blocked)
+                    }
+                }
+                assertEquals("Attack", npc.visType.op[1])
+                assertTrue(npc.visType.models.isNotEmpty())
+                deps.attacks.queueMeleeHit(player, npc, 100)
+                advance(ticks = 10)
+                assertEquals(origin, npc.coords)
+                assertEquals(NpcMode.None, npc.mode)
+                assertEquals(npc.baseHitpointsLvl, npc.hitpoints)
+                assertFalse(queues.death in npc.queueList)
+                assertFalse(queues.com_retaliate_player in npc.queueList)
+            }
+            // The west edge of the narrow bridge remains a continuous walkway.
+            for (z in 4258..4273) {
+                assertEquals(
+                    0,
+                    deps.collision[room.normal[CoordGrid(3294, z, 0)]] and CollisionFlag.BLOCK_NPCS,
+                )
+            }
         }
 
     @ParameterizedTest
@@ -98,7 +169,7 @@ class NylocasCombatDummyTest {
                 player.setCurrentLevel(stat, 99)
             }
             advance()
-            val dummy = deps.npcs.single()
+            val dummy = deps.npcs.single { it.visType.id == 2668 }
             val impacts = mutableListOf<Int>()
             dummy.infoProtocol =
                 object : NpcInfoProtocol by dummy.infoProtocol {

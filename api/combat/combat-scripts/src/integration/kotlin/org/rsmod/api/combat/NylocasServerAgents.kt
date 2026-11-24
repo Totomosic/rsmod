@@ -19,7 +19,6 @@ import org.rsmod.api.player.clearInteractionRoute
 import org.rsmod.api.player.events.interact.HeldEquipEvents
 import org.rsmod.api.player.stat.hitpoints
 import org.rsmod.api.player.stat.prayerLvl
-import org.rsmod.api.player.worn.Blowpipe
 import org.rsmod.api.registry.region.RegionRegistry
 import org.rsmod.api.route.BoundValidator
 import org.rsmod.api.route.RayCastValidator
@@ -477,7 +476,7 @@ internal class NylocasServerAgents(
             val weapon =
                 gear[role].getOrPut(id) {
                     when (id) {
-                        12926 -> Blowpipe.withAmmo(InvObj(id, 1), 16000, objs.dragon_dart, 16000)
+                        12926 -> InvObj(id, 1)
                         31113,
                         27275,
                         22325 -> InvObj(id, 1, vars = 10000)

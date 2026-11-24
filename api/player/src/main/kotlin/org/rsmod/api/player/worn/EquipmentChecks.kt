@@ -21,7 +21,8 @@ public object EquipmentChecks {
 
     public fun isSoulreaperAxe(obj: InvObj?): Boolean = obj.isType(objs.soulreaper_axe)
 
-    public fun isTumekensShadow(obj: InvObj?): Boolean = obj.isType(objs.tumekens_shadow)
+    public fun isTumekensShadow(obj: InvObj?): Boolean =
+        obj.isAnyType(objs.tumekens_shadow, objs.tumekens_shadow_uncharged)
 
     public fun isTwistedBow(obj: InvObj?): Boolean = obj.isType(objs.twisted_bow)
 

@@ -316,3 +316,6 @@
 65532	closesound
 65533	next_loc_stage
 65534	opensound
+
+65528	attackrate_stance4
+65527	attack_style_stance4

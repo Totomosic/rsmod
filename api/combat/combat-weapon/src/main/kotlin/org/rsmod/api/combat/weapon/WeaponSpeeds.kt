@@ -6,6 +6,7 @@ import org.rsmod.api.combat.commons.styles.AttackStyle
 import org.rsmod.api.combat.weapon.styles.AttackStyles
 import org.rsmod.api.config.constants
 import org.rsmod.api.config.refs.params
+import org.rsmod.api.config.refs.varps
 import org.rsmod.game.entity.Player
 import org.rsmod.game.type.obj.ObjTypeList
 
@@ -18,7 +19,11 @@ constructor(private val objTypes: ObjTypeList, private val styles: AttackStyles)
     }
 
     public fun actual(player: Player, style: AttackStyle?): Int {
-        val baseSpeed = base(player)
+        val weapon = objTypes.getOrNull(player.righthand)
+        val stanceSpeed =
+            if (player.vars[varps.com_mode] == 3) weapon?.param(params.attackrate_stance4) ?: 0
+            else 0
+        val baseSpeed = if (stanceSpeed > 0) stanceSpeed else base(player)
         return if (style == AttackStyle.RapidRanged) {
             max(1, baseSpeed - 1)
         } else {

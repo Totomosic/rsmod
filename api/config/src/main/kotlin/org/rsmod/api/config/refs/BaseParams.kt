@@ -153,6 +153,8 @@ object BaseParams : ParamReferences() {
     val bonus_undead_meleeonly: ParamBool = find("bonus_undead_meleeonly")
     val bonus_undead_buff: ParamInt = find("bonus_undead_buff")
     val attackrange: ParamInt = find("attack_range")
+    val attackrate_stance4: ParamInt = find("attackrate_stance4")
+    val attack_style_stance4: ParamInt = find("attack_style_stance4")
     val attack_anim_stance1: ParamSeq = find("attack_anim_stance1")
     val attack_anim_stance2: ParamSeq = find("attack_anim_stance2")
     val attack_anim_stance3: ParamSeq = find("attack_anim_stance3")
