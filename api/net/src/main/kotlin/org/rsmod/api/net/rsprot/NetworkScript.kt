@@ -60,7 +60,7 @@ constructor(
         val npcInfo = service.npcInfoProtocol.alloc(slot, OldSchoolClientType.DESKTOP)
 
         val client = RspClient(session, playerInfo, npcInfo) as Client<Any, Any>
-        val cycle = RspCycle(session, playerInfo, npcInfo, xtea, objTypes, regionReg)
+        val cycle = RspCycle(session::queue, playerInfo, npcInfo, xtea, objTypes, regionReg)
 
         player.client = client
         player.clientCycle = cycle

@@ -37,4 +37,5 @@ dependencies {
     implementation(projects.engine.routefinder)
     implementation(projects.engine.plugin)
     implementation(projects.server.services)
+    testImplementation(projects.api.testing.testFactory)
 }

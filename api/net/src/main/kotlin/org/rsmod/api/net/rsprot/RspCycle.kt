@@ -1,6 +1,5 @@
 package org.rsmod.api.net.rsprot
 
-import net.rsprot.protocol.api.Session
 import net.rsprot.protocol.game.outgoing.info.npcinfo.NpcInfo
 import net.rsprot.protocol.game.outgoing.info.npcinfo.SetNpcUpdateOrigin
 import net.rsprot.protocol.game.outgoing.info.playerinfo.PlayerAvatarExtendedInfo
@@ -12,6 +11,7 @@ import net.rsprot.protocol.game.outgoing.map.RebuildRegion
 import net.rsprot.protocol.game.outgoing.map.util.RebuildRegionZone
 import net.rsprot.protocol.game.outgoing.map.util.XteaProvider
 import net.rsprot.protocol.game.outgoing.worldentity.SetActiveWorldV2
+import net.rsprot.protocol.message.OutgoingGameMessage
 import org.rsmod.api.config.refs.baseanimsets
 import org.rsmod.api.config.refs.params
 import org.rsmod.api.player.righthand
@@ -33,7 +33,7 @@ import org.rsmod.map.square.MapSquareKey
 import org.rsmod.map.zone.ZoneKey
 
 class RspCycle(
-    private val session: Session<Player>,
+    private val queue: (OutgoingGameMessage) -> Unit,
     private val playerInfo: PlayerInfo,
     private val npcInfo: NpcInfo,
     private val xteaProvider: XteaProvider,
@@ -43,6 +43,8 @@ class RspCycle(
     private var knownCoords: CoordGrid = CoordGrid.ZERO
 
     private var knownBuildArea: CoordGrid = CoordGrid.NULL
+
+    private var loginZone: ZoneKey = ZoneKey.NULL
 
     private var knownCachedSpeed: MoveSpeed = MoveSpeed.Stationary
 
@@ -64,8 +66,9 @@ class RspCycle(
     }
 
     private fun Player.queueRebuildLogin() {
+        loginZone = ZoneKey.from(coords)
         val rebuild = RebuildLogin(x shr 3, z shr 3, worldId, xteaProvider, playerInfo)
-        session.queue(rebuild)
+        queue(rebuild)
     }
 
     override fun update(player: Player) {
@@ -90,10 +93,10 @@ class RspCycle(
                 player.coords.x - player.buildArea.x,
                 player.coords.z - player.buildArea.z,
             )
-        session.queue(SetActiveWorldV2(SetActiveWorldV2.RootWorldType(player.level)))
-        session.queue(playerInfo.toPacket())
-        session.queue(origin)
-        session.queue(npcInfo.toPacket(worldId))
+        queue(SetActiveWorldV2(SetActiveWorldV2.RootWorldType(player.level)))
+        queue(playerInfo.toPacket())
+        queue(origin)
+        queue(npcInfo.toPacket(worldId))
     }
 
     override fun release() {
@@ -143,8 +146,13 @@ class RspCycle(
             return
         }
 
-        // Skip log-in rebuild as RebuildLogin is already sent.
-        if (knownBuildArea == CoordGrid.NULL) {
+        // Login hooks run after RebuildLogin is queued and can relocate the player. Only reuse
+        // that map if it still matches; an instance always needs its own RebuildRegion.
+        if (
+            knownBuildArea == CoordGrid.NULL &&
+                regionUid == null &&
+                ZoneKey.from(coords) == loginZone
+        ) {
             knownBuildArea = buildArea
             return
         }
@@ -154,7 +162,7 @@ class RspCycle(
             knownBuildArea = buildArea
             knownRegionUid = null
             cachedRegionZoneProvider = null
-            session.queue(rebuild)
+            queue(rebuild)
             return
         }
 
@@ -177,7 +185,7 @@ class RspCycle(
         val rebuild = RebuildRegion(x shr 3, z shr 3, true, zoneProvider)
         knownBuildArea = buildArea
         cachedRegionZoneProvider = zoneProvider
-        session.queue(rebuild)
+        queue(rebuild)
     }
 
     private fun createRegionZoneProvider(region: Region): RebuildRegion.RebuildRegionZoneProvider {
