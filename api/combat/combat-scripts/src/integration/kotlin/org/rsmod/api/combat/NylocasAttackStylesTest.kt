@@ -14,9 +14,7 @@ import org.rsmod.api.testing.GameTestState
 import org.rsmod.game.type.obj.ObjTypeList
 
 class NylocasAttackStylesTest {
-    class Dependencies
-    @Inject
-    constructor(val styles: AttackStyles, val objTypes: ObjTypeList)
+    class Dependencies @Inject constructor(val styles: AttackStyles, val objTypes: ObjTypeList)
 
     @ParameterizedTest
     @CsvSource(
@@ -24,7 +22,7 @@ class NylocasAttackStylesTest {
         "MAGE, SHADOW, LongrangeMagic",
         "MAGE, SCYTHE, AggressiveMelee",
         "MAGE, SULPHUR, AggressiveMelee",
-        "MAGE, DARTS, RapidRanged",
+        "MAGE, PIPE, RapidRanged",
         "RANGER, BOW, RapidRanged",
         "RANGER, PIPE, RapidRanged",
         "RANGER, CHIN, RapidRanged",

@@ -64,6 +64,7 @@ import org.rsmod.api.spells.runes.unlimited.UnlimitedRuneScript
 import org.rsmod.api.testing.GameTestState
 import org.rsmod.api.testing.factory.npcTypeFactory
 import org.rsmod.api.testing.scope.GameTestScope
+import org.rsmod.content.areas.dungeons.nylocas.NylocasRoom
 import org.rsmod.content.skills.magic.spell.attacks.SpellAttacksModule
 import org.rsmod.content.skills.magic.utility.DeathCharge
 import org.rsmod.content.skills.magic.utility.MarkOfDarkness
@@ -740,6 +741,28 @@ class AncientSpellsTest {
                     assertEquals(expected, damage.last)
                 }
             }
+        }
+
+    @Test
+    fun GameTestState.`barrage reaches both east lane targets in simulated instances`() =
+        runAncientTest { deps ->
+            val room = createRegion(NylocasRoom.template)
+            player.placeAt(room.normal[CoordGrid(3301, 4249)])
+            val primary = spawnNpc(room.normal[CoordGrid(3310, 4249)], iceTarget())
+            val secondary = spawnNpc(room.normal[CoordGrid(3310, 4248)], primary.visType)
+            registerNylocasSimulationMultiway(deps.areas)
+            advance()
+            random.next = 0
+            random.then = 10
+            random.then = 0
+            random.then = 20
+
+            barrage(deps, primary)
+
+            assertEquals(listOf(10), primary.pendingHits().map { it.damage })
+            assertEquals(listOf(20), secondary.pendingHits().map { it.damage })
+            assertTrue(primary.isFrozen())
+            assertTrue(secondary.isFrozen())
         }
 
     @Test

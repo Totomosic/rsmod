@@ -1,0 +1,219 @@
+package org.rsmod.content.other.nylocas.bots
+
+import org.localscape.nylocas.mage.MageStrategy
+import org.rsmod.api.config.refs.objs
+import org.rsmod.api.config.refs.timers
+import org.rsmod.api.config.refs.varbits
+import org.rsmod.api.config.refs.varps
+import org.rsmod.api.player.clearInteractionRoute
+import org.rsmod.api.player.stat.hitpoints
+import org.rsmod.content.skills.magic.utility.death_charge_components
+import org.rsmod.content.skills.magic.utility.death_charge_varbits
+import org.rsmod.content.skills.magic.utility.death_charge_varps
+import org.rsmod.content.skills.magic.utility.spellbook_swap_components
+import org.rsmod.content.skills.magic.utility.thrall_components
+import org.rsmod.content.skills.magic.utility.thrall_varbits
+import org.rsmod.game.MapClock
+import org.rsmod.game.entity.Player
+import org.rsmod.game.inv.isType
+import org.rsmod.game.type.interf.IfButtonOp
+import org.rsmod.game.type.obj.Wearpos
+
+/** Native utility inputs only: spell scripts own books, runes, stalls, summons and energy. */
+class NylocasBotUtilities(
+    private val inputs: NylocasBotInputs,
+    private val clock: MapClock,
+    private val player: Player,
+    private val role: Int,
+    private val extraDinh25Enabled: Boolean = false,
+    private val deferMageThrallRenewal: Boolean = false,
+) {
+    private var pendingBook = -1
+    private var swapRequested = 0
+    private var nextClick = 0
+    private var prepared = false
+    private var sawDeathCharge = false
+    private var after22Dinh = false
+    private var lastAttackCooldown = 0
+    private var pendingWest12 = false
+    private var completedWest12 = false
+    private val trace = java.lang.Boolean.getBoolean("nylo.trace")
+
+    fun confirmedAttack(cooldown: Int) {
+        lastAttackCooldown = cooldown
+    }
+
+    /** Actual server attack feedback, rather than a requested or predicted special. */
+    fun confirmedMageAttack(rule: String?) {
+        if (role == 1 && rule == "12 east scythe") pendingWest12 = true
+        if (role == 1 && rule == "12 west Dinh") {
+            pendingWest12 = false
+            completedWest12 = true
+        }
+        if (extraDinh25Enabled && role == 1 && rule == "22 south Dinh") after22Dinh = true
+    }
+
+    /** Snapshot only; spell scripts and the regeneration timer remain authoritative. */
+    fun observeMageBudget(room: MageStrategy.Room, tick: Int) {
+        room.extraDinh25Enabled = extraDinh25Enabled
+        room.deathChargeStacks = player.vars[death_charge_varps.stacks]
+        room.deathChargeExpiry =
+            maxOf(0, tick + player.vars[death_charge_varps.expiry] - clock.cycle)
+        val nextRegen = specialRegenClock()
+        room.specialRegenAt = if (nextRegen >= 0) tick + nextRegen - clock.cycle else -1
+        room.specialRegenInterval =
+            if (player.worn[Wearpos.Ring.slot].isType(objs.lightbearer)) 25 else 50
+    }
+
+    /** Call before entry, advancing real game cycles between calls. */
+    fun prepare(): Boolean {
+        if (player.vars[thrall_varbits.active] == 1 && book() == 2) {
+            prepared = true
+            return true
+        }
+        if (waitingForSwap()) return false
+        if (clock.cycle < nextClick) return false
+        when (book()) {
+            2 -> swap(3)
+            3 -> summon()
+        }
+        return false
+    }
+
+    /** True means an actual SBS stall or required ancient book must finish before combat input. */
+    fun step(
+        wave: Int,
+        tick: Int,
+        readyAt: Int,
+        wantsBarrage: Boolean,
+        ordinaryIdle: Boolean = false,
+    ): Boolean {
+        if (trace)
+            println(
+                listOf(
+                        "NYLO_UTILITY_STATE",
+                        clock.cycle,
+                        tick,
+                        role,
+                        wave,
+                        book(),
+                        player.vars[varps.sa_energy],
+                        player.vars[death_charge_varps.expiry],
+                        player.vars[death_charge_varps.stacks],
+                        player.vars[death_charge_varbits.cooldown],
+                        player.vars[thrall_varbits.active],
+                        player.vars[thrall_varbits.cooldown],
+                        specialRegenClock(),
+                    )
+                    .joinToString("\t")
+            )
+        if (waitingForSwap()) return true
+        if (clock.cycle < nextClick) return false
+        if (player.vars[death_charge_varbits.cooldown] == 1) sawDeathCharge = true
+        if (!prepared && player.vars[thrall_varbits.active] == 1) prepared = true
+
+        // The east scythe and west Dinh are one packet, even if wave 13
+        // spawns between them. Its travel/cooldown must remain available.
+        if (role == 1 && pendingWest12 && wave <= 13) return false
+
+        // A barrage must use the book obtained by the normal Lunar spell, never a varbit rewrite.
+        if (wantsBarrage && book() != 1) {
+            if (book() == 2) swap(1)
+            else if (book() == 3) {
+                if (deathChargeReady()) deathCharge()
+            }
+            return true
+        }
+        if (book() == 3 && deathChargeReady()) {
+            deathCharge()
+            return false // Death Charge preserves normal attack cooldown and interaction.
+        }
+        if (book() != 2 || player.hitpoints < 40) return false
+
+        // Keep Ancients ready after the wave-12 Dinh / wave-13 scythe.
+        // A late optional Death Charge must not consume the last five-tick
+        // window and force a swap over an Eye attack when wave 21 is due.
+        if (
+            role == 1 &&
+                prepared &&
+                wave in 12..19 &&
+                (completedWest12 || wave >= 14) &&
+                lastAttackCooldown == 5 &&
+                readyAt - tick >= 3
+        )
+            return swap(1)
+
+        // Jordan: only use a confirmed five-tick attack to cover SBS, never an idle
+        // frame, Eye, pipe or sulphur cooldown. Expired thralls do not request swaps.
+        // Named packet travel
+        // intervals remain untouched; conservative phase exclusions can be refined separately.
+        val canSwap =
+            lastAttackCooldown == 5 &&
+                readyAt - tick >= 3 &&
+                !(role == 1 &&
+                    (wave in setOf(10, 11, 12, 20, 21, 28, 29, 30, 31) ||
+                        wave == 22 && !after22Dinh)) &&
+                !(role == 0 && wave in setOf(10, 20, 21, 23, 24, 28, 29, 30, 31))
+        if (!canSwap) return false
+        // Recorded extra-spec rooms pre-stage Arceuus after the confirmed 22 special,
+        // while Death Charge is still cooling down. Casting still waits for its native gate.
+        if (after22Dinh && wave in 22..25) return swap(3)
+        if (deathChargeReady()) return swap(3)
+        if (role == 1 && prepared && (wave < 11 || wave in 13..19 && sawDeathCharge)) {
+            return swap(1)
+        }
+        return false
+    }
+
+    private fun deathChargeReady(): Boolean =
+        player.vars[death_charge_varbits.cooldown] == 0 && player.vars[varps.sa_energy] <= 700
+
+    private fun deathCharge() {
+        with(inputs) { player.ifButton(death_charge_components.cast) }
+        nextClick = clock.cycle + 2
+        if (trace) println("NYLO_UTILITY\t${clock.cycle}\t$role\tDEATH_CHARGE_REQUEST")
+    }
+
+    private fun summon() {
+        with(inputs) {
+            player.ifButton(if (role == 1) thrall_components.ghost else thrall_components.skeleton)
+        }
+        nextClick = clock.cycle + 2
+        if (trace) println("NYLO_UTILITY\t${clock.cycle}\t$role\tTHRALL_REQUEST")
+    }
+
+    private fun swap(destination: Int): Boolean {
+        if (book() != 2) return false
+        // Clear our own continuously replaced approach before the native stall. This prevents
+        // an old target from autoattacking without a current policy decision when the stall ends.
+        player.clearInteractionRoute()
+        with(inputs) {
+            player.ifButton(
+                spellbook_swap_components.cast,
+                if (destination == 1) IfButtonOp.Op3 else IfButtonOp.Op4,
+            )
+        }
+        pendingBook = destination
+        swapRequested = clock.cycle
+        nextClick = clock.cycle + 3
+        if (trace) println("NYLO_UTILITY\t${clock.cycle}\t$role\tSWAP_REQUEST\t$destination")
+        return true
+    }
+
+    private fun waitingForSwap(): Boolean {
+        if (pendingBook == -1) return false
+        if (book() == pendingBook || clock.cycle >= swapRequested + 8) {
+            pendingBook = -1
+            return false
+        }
+        return true
+    }
+
+    @OptIn(org.rsmod.annotations.InternalApi::class)
+    private fun specialRegenClock(): Int =
+        player.softTimerMap[timers.spec_regen.id.toShort()]?.let {
+            player.softTimerMap.extractExpiry(it)
+        } ?: -1
+
+    private fun book(): Int = player.vars[varbits.spellbook]
+}

@@ -72,6 +72,13 @@ constructor(
 ) {
     private val active = mutableMapOf<Npc, State>()
 
+    /** Read-only attacker-specific damage eligibility; observing never nulls or resets a target. */
+    fun isNulled(npc: Npc, player: Player): Boolean {
+        val state = active[npc] ?: return false
+        val playerId = player.uuid ?: return false
+        return playerId in state.nullFeedbackCycles
+    }
+
     fun register(context: ScriptContext) =
         with(context) {
             onEvent<NpcStateEvents.Delete> {

@@ -3,9 +3,9 @@ package org.rsmod.api.combat
 import com.google.inject.AbstractModule
 import com.google.inject.Scopes
 import jakarta.inject.Inject
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
-import org.junit.jupiter.api.Test
 import org.rsmod.api.combat.commons.PlayerAttackTarget
 import org.rsmod.api.combat.scripts.PvNCombatScript
 import org.rsmod.api.combat.weapon.scripts.WeaponAttackStylesScript
@@ -40,7 +40,9 @@ class NylocasInteractionTest {
     )
 
     @Test
-    fun `a queued melee attack launches on the cycle running reaches its target`(state: GameTestState) =
+    fun `a queued melee attack launches on the cycle running reaches its target`(
+        state: GameTestState
+    ) =
         state.runInjectedGameTest(
             Dependencies::class,
             object : AbstractModule() {
@@ -60,7 +62,11 @@ class NylocasInteractionTest {
             player.enableRun()
             player.setBaseLevel(stats.hitpoints, 99)
             player.setCurrentLevel(stats.hitpoints, 99)
-            val npc = Npc(deps.npcTypes[nylocas_npcs.incoming(NylocasSize.Small, NylocasStyle.Melee)], player.coords.translateX(3))
+            val npc =
+                Npc(
+                    deps.npcTypes[nylocas_npcs.incoming(NylocasSize.Small, NylocasStyle.Melee)],
+                    player.coords.translateX(3),
+                )
             npc.mode = NpcMode.None
             npc.setHunt(0)
             npc.aiTimer(0)

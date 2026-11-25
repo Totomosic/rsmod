@@ -4,14 +4,18 @@ import jakarta.inject.Inject
 import net.rsprot.protocol.api.NetworkService
 import net.rsprot.protocol.common.RSProtConstants
 import net.rsprot.protocol.common.client.OldSchoolClientType
+import net.rsprot.protocol.game.outgoing.info.npcinfo.NpcInfo
+import net.rsprot.protocol.game.outgoing.info.playerinfo.PlayerInfo
 import org.rsmod.api.core.Build
 import org.rsmod.api.game.process.GameLifecycle
+import org.rsmod.api.net.rsprot.player.HeadlessSessionStart
 import org.rsmod.api.net.rsprot.player.SessionStart
 import org.rsmod.api.net.rsprot.provider.SimpleXteaProvider
 import org.rsmod.api.registry.region.RegionRegistry
 import org.rsmod.api.script.onEvent
 import org.rsmod.game.MapClock
 import org.rsmod.game.client.Client
+import org.rsmod.game.client.NoopClientCycle
 import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.Player
 import org.rsmod.game.entity.npc.NpcStateEvents
@@ -30,6 +34,8 @@ constructor(
     private val objTypes: ObjTypeList,
     private val regionReg: RegionRegistry,
 ) : PluginScript() {
+    private val headlessSessions = mutableMapOf<Player, HeadlessSession>()
+
     override fun ScriptContext.startup() {
         check(RSProtConstants.REVISION == Build.MAJOR) {
             "RSProt and RSMod have mismatching revision builds! " +
@@ -38,6 +44,7 @@ constructor(
         onEvent<GameLifecycle.Startup> { initService() }
         onEvent<GameLifecycle.UpdateInfo> { updateService() }
         onEvent<SessionStart> { startSession() }
+        onEvent<HeadlessSessionStart> { startHeadlessSession(player) }
         onEvent<SessionStateEvent.Delete> { closeSession() }
         onEvent<NpcStateEvents.Create> { createNpcAvatar(npc) }
         onEvent<NpcStateEvents.Delete> { deleteNpcAvatar(npc) }
@@ -69,9 +76,48 @@ constructor(
     }
 
     private fun SessionStateEvent.Delete.closeSession() {
+        val headless = headlessSessions.remove(player)
+        if (headless != null) {
+            service.playerInfoProtocol.dealloc(headless.playerInfo)
+            service.npcInfoProtocol.dealloc(headless.npcInfo)
+            player.clientCycle = NoopClientCycle
+            return
+        }
         val client = player.client as? RspClient ?: return
         client.unregister(service, player)
     }
+
+    private fun startHeadlessSession(player: Player) {
+        check(player !in headlessSessions)
+        val playerInfo =
+            service.playerInfoProtocol.alloc(player.slotId, OldSchoolClientType.DESKTOP)
+        val npcInfo =
+            try {
+                service.npcInfoProtocol.alloc(player.slotId, OldSchoolClientType.DESKTOP)
+            } catch (error: Exception) {
+                service.playerInfoProtocol.dealloc(playerInfo)
+                throw error
+            }
+        headlessSessions[player] = HeadlessSession(playerInfo, npcInfo)
+        // Publish the same coordinates and appearance as a human, while retaining bot inputs.
+        // Outgoing packets have no socket consumer, so release their buffers here.
+        val cycle =
+            RspCycle(
+                { message ->
+                    message.markConsumed()
+                    message.safeRelease()
+                },
+                playerInfo,
+                npcInfo,
+                xtea,
+                objTypes,
+                regionReg,
+            )
+        player.clientCycle = cycle
+        cycle.init(player)
+    }
+
+    private data class HeadlessSession(val playerInfo: PlayerInfo, val npcInfo: NpcInfo)
 
     private fun createNpcAvatar(npc: Npc) {
         val rspAvatar =

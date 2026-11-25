@@ -631,14 +631,20 @@ class NylocasDamageTest {
             for (style in NylocasStyle.entries) {
                 for (attack in NylocasStyle.entries) {
                     val npc = spawnNylo(deps, room, style, size, fighting)
+                    assertFalse(deps.behaviour.isNulled(npc, player))
+                    assertFalse(deps.behaviour.isNulled(npc, teammate))
                     val damage = roll(deps, npc, attack)
                     if (style == attack) {
                         assertTrue(damage > 0)
+                        assertFalse(deps.behaviour.isNulled(npc, player))
                     } else {
                         assertEquals(0, damage)
+                        assertTrue(deps.behaviour.isNulled(npc, player))
+                        assertFalse(deps.behaviour.isNulled(npc, teammate))
                         assertEquals(0, roll(deps, npc, style))
                         assertTrue(roll(deps, npc, style, teammate) > 0)
                         val fresh = spawnNylo(deps, room, style, size, fighting)
+                        assertFalse(deps.behaviour.isNulled(fresh, player))
                         assertTrue(roll(deps, fresh, style) > 0)
                     }
                 }

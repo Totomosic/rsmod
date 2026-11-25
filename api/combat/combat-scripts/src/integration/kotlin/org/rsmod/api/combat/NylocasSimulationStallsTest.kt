@@ -16,6 +16,9 @@ class NylocasSimulationStallsTest {
         assertEquals(7, stalls.postCap)
         assertEquals(6, stalls.pre29)
         assertEquals(3, stalls.wave29)
+        assertEquals(3, stalls.lastSpawned(28))
+        assertEquals(2, stalls.lastSpawned(19))
+        assertEquals(31, stalls.byLastSpawned.split(';').size)
     }
 
     @Test

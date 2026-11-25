@@ -45,10 +45,14 @@ dependencies {
     integrationImplementation(projects.content.skills.magic.utilitySpells)
     integrationImplementation(projects.api.spellsRunes)
     integrationImplementation(projects.api.hitPlugin)
+    integrationImplementation(projects.api.invPlugin)
+    integrationImplementation(projects.api.statsPlugin)
     integrationImplementation(libs.fastutil)
     integrationImplementation(projects.api.nylocasAgents)
     integrationImplementation(projects.content.interfaces.prayerTab)
     integrationImplementation(projects.content.other.consumables)
+    integrationImplementation(projects.content.other.nylocasBots)
+    integrationImplementation(projects.content.other.login)
 }
 
 // Explicit batch entry point; ordinary integration runs skip the simulation test.
@@ -61,7 +65,7 @@ tasks.register<Test>("simulateNylocas") {
     filter { includeTestsMatching("*NylocasSimulationTest") }
     systemProperty("junit.jupiter.extensions.autodetection.enabled", true)
     systemProperty("nylo.simulation", "true")
-    for (key in listOf("trials", "seed", "maxTicks", "output", "trace")) {
+    for (key in listOf("queuedDamageForecast", "maxHitDiagnostic", "trials", "seed", "maxTicks", "output", "trace", "prepot", "hitpoints", "utilities", "extraDinh25", "deferMageThrallRenewal", "serverBoosts")) {
         providers.gradleProperty("nylo.$key").orNull?.let { systemProperty("nylo.$key", it) }
     }
     outputs.upToDateWhen { false }

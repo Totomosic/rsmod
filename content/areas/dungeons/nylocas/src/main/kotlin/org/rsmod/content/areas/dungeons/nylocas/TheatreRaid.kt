@@ -70,6 +70,10 @@ constructor(
             player.mes("That raid has already started.")
             return null
         }
+        if (lobby.companions.isNotEmpty() && player !== lobby.host && player !in lobby.companions) {
+            player.mes("This lobby is reserved for a Nylocas bot duo.")
+            return null
+        }
         val occupants = players.filter { regions[it.coords]?.uid == lobby.region.uid }
         if (player !in occupants && occupants.size >= PARTY_SIZE) {
             player.mes("That lobby is full. The Theatre supports up to five players.")
@@ -127,7 +131,7 @@ constructor(
             player.mes("The Theatre of Blood supports up to five players per raid.")
             return
         }
-        val raid = Raid(region, members, options)
+        val raid = Raid(region, members, options, spectator = lobby?.spectator)
         raids[region.uid] = raid
         if (options.startingHitpoints250) {
             for (member in members) {
@@ -149,6 +153,60 @@ constructor(
 
     fun isStarted(player: Player, region: Region): Boolean =
         raids[region.uid]?.members?.contains(player) == true
+
+    /** A companion can be added only by the sole occupant of an unstarted hosted lobby. */
+    fun soloLobby(host: Player): Region? {
+        process()
+        val lobby = lobbies.values.firstOrNull { it.host === host } ?: return null
+        if (raids.containsKey(lobby.region.uid) || lobby.companions.isNotEmpty()) return null
+        val occupants = players.filter { regions[it.coords]?.uid == lobby.region.uid }
+        return lobby.region.takeIf { occupants.size == 1 && occupants.single() === host }
+    }
+
+    fun reserveDuoLobby(host: Player, companion: Player, ready: Boolean = true) {
+        reserveBotLobby(host, listOf(companion), ready, spectating = false)
+    }
+
+    fun reserveSpectatorLobby(host: Player, companions: List<Player>, ready: Boolean = true) {
+        require(companions.size == 2 && companions.toSet().size == 2 && host !in companions)
+        reserveBotLobby(host, companions, ready, spectating = true)
+    }
+
+    private fun reserveBotLobby(
+        host: Player,
+        companions: List<Player>,
+        ready: Boolean,
+        spectating: Boolean,
+    ) {
+        val lobby = checkNotNull(lobbies.values.firstOrNull { it.host === host })
+        check(lobby.companions.isEmpty() && !raids.containsKey(lobby.region.uid))
+        lobby.companions.addAll(companions)
+        if (ready) lobby.readyCompanions.addAll(companions)
+        lobby.spectator = host.takeIf { spectating }
+    }
+
+    fun setCompanionReady(host: Player, companion: Player) {
+        lobbies.values
+            .firstOrNull { it.host === host && companion in it.companions }
+            ?.readyCompanions
+            ?.add(companion)
+    }
+
+    fun companionReady(region: Region): Boolean =
+        lobbies[region.uid]?.let { it.readyCompanions.containsAll(it.companions) } ?: true
+
+    fun isSpectator(player: Player, region: Region): Boolean =
+        raids[region.uid]?.spectator === player || lobbies[region.uid]?.spectator === player
+
+    fun releaseDuoLobby(host: Player, companion: Player) {
+        val lobby =
+            lobbies.values.firstOrNull { it.host === host && companion in it.companions } ?: return
+        lobby.companions.remove(companion)
+        lobby.readyCompanions.remove(companion)
+        if (lobby.companions.isEmpty()) lobby.spectator = null
+    }
+
+    fun members(region: Region): List<Player> = raids[region.uid]?.members?.toList().orEmpty()
 
     fun teamSize(region: Region): Int =
         checkNotNull(raids[region.uid]) { "Raid has not started: ${region.uid}" }.teamSize
@@ -301,19 +359,25 @@ constructor(
         return 1 + (hp * 26 + base - 1) / base
     }
 
-    private class Lobby(val region: Region, val host: Player)
+    private class Lobby(val region: Region, val host: Player) {
+        val companions = mutableListOf<Player>()
+        val readyCompanions = mutableSetOf<Player>()
+        var spectator: Player? = null
+    }
 
     private class Raid(
         val region: Region,
         val members: MutableList<Player>,
         val options: TheatreRaidOptions,
+        val spectator: Player? = null,
         var names: List<String>? = null,
         var progressType: Int = 0,
         var progressValue: Int = 0,
         var progressMax: Int = 31,
     ) {
-        // Keep encounter scaling stable if a member disconnects or leaves the instance.
-        val teamSize: Int = members.size
+        // Spectators share the HUD/report roster without increasing encounter scaling.
+        // Keep scaling stable if a member disconnects or leaves the instance.
+        val teamSize: Int = members.count { it !== spectator }
     }
 
     private companion object {

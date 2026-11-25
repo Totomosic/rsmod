@@ -16,6 +16,12 @@ internal class NylocasSimulationStalls {
     val wave29: Int
         get() = counts[29]
 
+    /** Public training terminology names a stall after the last admitted wave. */
+    fun lastSpawned(wave: Int): Int = counts[wave + 1]
+
+    val byLastSpawned: String
+        get() = (0..30).joinToString(";") { lastSpawned(it).toString() }
+
     fun observe(message: String) {
         if (!message.startsWith("LNC1 ")) return
         // LNC1 room-id sequence tick incoming-wave attempt population cap.

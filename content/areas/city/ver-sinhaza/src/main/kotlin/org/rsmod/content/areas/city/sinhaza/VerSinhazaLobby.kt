@@ -46,7 +46,12 @@ constructor(
     private val collision: CollisionFlagMap,
 ) : PluginScript() {
     override fun ScriptContext.startup() {
-        onPlayerLogin { PathingEntityCommon.telejump(player, collision, VerSinhaza.arrival) }
+        onPlayerLogin {
+            // Transient raid partners are already placed in their host's instance.
+            if (player.saveAccountOnLogout) {
+                PathingEntityCommon.telejump(player, collision, VerSinhaza.arrival)
+            }
+        }
         onEvent<GameLifecycle.Startup> {
             val guide = Npc(npcTypes[sinhaza_npcs.guide], VerSinhaza.guide)
             guide.mode = NpcMode.None

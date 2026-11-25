@@ -1,0 +1,932 @@
+@file:OptIn(org.rsmod.annotations.InternalApi::class, org.rsmod.game.type.util.UncheckedType::class)
+
+package org.rsmod.content.other.nylocas.bots
+
+import jakarta.inject.Inject
+import java.util.IdentityHashMap
+import org.localscape.nylocas.NylocasFlickers
+import org.localscape.nylocas.PrayerPolicy
+import org.localscape.nylocas.Tile
+import org.localscape.nylocas.mage.MageStrategy
+import org.localscape.nylocas.ranger.RangerStrategy
+import org.rsmod.api.combat.commons.PlayerAttackTarget
+import org.rsmod.api.combat.commons.PlayerDamageRoll
+import org.rsmod.api.config.refs.objs
+import org.rsmod.api.config.refs.queues
+import org.rsmod.api.config.refs.varbits
+import org.rsmod.api.config.refs.varps
+import org.rsmod.api.npc.events.NpcHitEvents
+import org.rsmod.api.player.clearInteractionRoute
+import org.rsmod.api.player.stat.hitpoints
+import org.rsmod.api.player.stat.magicLvl
+import org.rsmod.api.player.stat.prayerLvl
+import org.rsmod.api.player.stat.rangedLvl
+import org.rsmod.api.player.worn.HeldEquipOp
+import org.rsmod.api.registry.region.RegionRegistry
+import org.rsmod.api.route.BoundValidator
+import org.rsmod.api.route.RayCastValidator
+import org.rsmod.api.route.StepFactory
+import org.rsmod.api.specials.SpecialAttackManager
+import org.rsmod.api.specials.SpecialAttackRepository
+import org.rsmod.api.spells.MagicSpellRegistry
+import org.rsmod.api.spells.attack.SpellAttackManager
+import org.rsmod.api.spells.attack.SpellAttackRepository
+import org.rsmod.api.weapons.WeaponAttackManager
+import org.rsmod.api.weapons.WeaponRepository
+import org.rsmod.content.areas.dungeons.nylocas.NylocasBehaviour
+import org.rsmod.content.areas.dungeons.nylocas.TheatreRaid
+import org.rsmod.content.areas.dungeons.nylocas.tob_varbits
+import org.rsmod.content.interfaces.prayer.tab.PrayerRepository
+import org.rsmod.content.other.special.attacks.melee.DinhsBulwarkSpecialAttack
+import org.rsmod.content.other.special.attacks.melee.DragonClawsSpecialAttack
+import org.rsmod.content.other.special.weapons.magic.EyeOfAyakWeapons
+import org.rsmod.content.other.special.weapons.magic.TumekensShadowWeapons
+import org.rsmod.content.other.special.weapons.melee.ScytheOfViturWeapons
+import org.rsmod.content.other.special.weapons.melee.SulphurBladesWeapons
+import org.rsmod.content.other.special.weapons.ranged.BlackChinchompaWeapons
+import org.rsmod.content.other.special.weapons.ranged.ToxicBlowpipeWeapons
+import org.rsmod.content.skills.magic.spell.attacks.ancient.AncientSpells
+import org.rsmod.game.MapClock
+import org.rsmod.game.area.AreaIndex
+import org.rsmod.game.entity.Npc
+import org.rsmod.game.entity.NpcList
+import org.rsmod.game.entity.Player
+import org.rsmod.game.entity.PlayerList
+import org.rsmod.game.entity.util.ShuffledPlayerList
+import org.rsmod.game.hit.Hit
+import org.rsmod.game.inv.InvObj
+import org.rsmod.game.region.Region
+import org.rsmod.game.type.varbit.VarBitType
+import org.rsmod.map.CoordGrid
+
+class NylocasBotDependencies
+@Inject
+constructor(
+    val prayers: PrayerRepository,
+    val equipment: HeldEquipOp,
+    val shuffled: ShuffledPlayerList,
+    val raid: TheatreRaid,
+    val behaviour: NylocasBehaviour,
+    val clock: MapClock,
+    val regions: RegionRegistry,
+    val steps: StepFactory,
+    val npcs: NpcList,
+    val players: PlayerList,
+    val areas: AreaIndex,
+    val rays: RayCastValidator,
+    val bounds: BoundValidator,
+    val weaponRepo: WeaponRepository,
+    val weaponManager: WeaponAttackManager,
+    val chins: BlackChinchompaWeapons,
+    val scythe: ScytheOfViturWeapons,
+    val sulphur: SulphurBladesWeapons,
+    val eye: EyeOfAyakWeapons,
+    val shadow: TumekensShadowWeapons,
+    val pipe: ToxicBlowpipeWeapons,
+    val bulwark: DinhsBulwarkSpecialAttack,
+    val claws: DragonClawsSpecialAttack,
+    val specialRepo: SpecialAttackRepository,
+    val specialManager: SpecialAttackManager,
+    val ancients: AncientSpells,
+    val spellRepo: SpellAttackRepository,
+    val spellManager: SpellAttackManager,
+    val spells: MagicSpellRegistry,
+) {
+    fun registerWeapons() {
+        for (map in listOf(chins, scythe, sulphur, eye, shadow, pipe)) with(map) {
+            weaponRepo.register(weaponManager)
+        }
+        with(bulwark) { specialRepo.register(specialManager) }
+        with(claws) { specialRepo.register(specialManager) }
+        with(ancients) { spellRepo.register(spellManager) }
+    }
+}
+
+/** Converts authoritative server observations to the exact policy models used by RuneLite. */
+open class NylocasBotController(
+    val inputs: NylocasBotInputs,
+    val deps: NylocasBotDependencies,
+    val rangerPlayer: Player,
+    val magePlayer: Player,
+    val region: Region,
+    private val controlled: Set<Int> = setOf(0, 1),
+    private val utilitiesEnabled: Boolean = false,
+    private val extraDinh25Enabled: Boolean = java.lang.Boolean.getBoolean("nylo.extraDinh25"),
+    private val deferMageThrallRenewal: Boolean =
+        java.lang.Boolean.getBoolean("nylo.deferMageThrallRenewal"),
+    private val queuedDamageForecastEnabled: Boolean =
+        System.getProperty("nylo.queuedDamageForecast", "true").toBoolean(),
+) {
+    private val utilities =
+        if (utilitiesEnabled)
+            controlled.associateWith { role ->
+                NylocasBotUtilities(
+                    inputs,
+                    deps.clock,
+                    if (role == 0) rangerPlayer else magePlayer,
+                    role,
+                    extraDinh25Enabled,
+                    deferMageThrallRenewal,
+                )
+            }
+        else emptyMap()
+
+    fun prepareUtilities(): Boolean {
+        var ready = true
+        for (utility in utilities.values) if (!utility.prepare()) ready = false
+        return ready
+    }
+
+    private val ranger = RangerStrategy()
+    private val mage = MageStrategy()
+    private val rangedRoom = RangerStrategy.Room()
+    private val magicRoom = MageStrategy.Room()
+    private val rangedCrabs = IdentityHashMap<Npc, RangerStrategy.Crab>()
+    private val magicCrabs = IdentityHashMap<Npc, MageStrategy.Crab>()
+    private val nextDrink = IntArray(2)
+    private val nextEat = IntArray(2)
+    private val offensiveStyle = intArrayOf(1, 2)
+    private val traceEnabled = java.lang.Boolean.getBoolean("nylo.trace")
+    private var serial = 0
+    private var tick = 0
+    private var bossTarget: Npc? = null
+    private val bossReady = IntArray(2)
+    private val bossWeapons = arrayOfNulls<BossWeapon>(2)
+    private var rangedPending: RangerStrategy.Decision? = null
+    private var magicPending: MageStrategy.Decision? = null
+    val attacks = IntArray(2)
+    val thrallImpacts = IntArray(2)
+    val thrallDamage = IntArray(2)
+    private val combatIdle = NylocasCombatIdle()
+    val idle
+        get() = combatIdle.idle
+
+    val readyIdle
+        get() = combatIdle.readyIdle
+
+    val targets = IdentityHashMap<Npc, Int>()
+    private val tickTargets = IdentityHashMap<Npc, Int>()
+    private val attackedThisTick = BooleanArray(2)
+    private val hitReleases = IdentityHashMap<Npc, Int>()
+    var doubleUps = 0
+    var overlappingFlights = 0
+    var positiveRolls = 0
+    private val barrageId =
+        (1..255).first { deps.spells.getAutocastSpell(it)?.obj?.id == objs.spell_ice_barrage.id }
+
+    init {
+        require(controlled.isNotEmpty() && controlled.all { it in 0..1 })
+        for (role in controlled) provision(if (role == 0) rangerPlayer else magePlayer, role)
+    }
+
+    fun onHit(event: NpcHitEvents.Applied) =
+        with(event) {
+            if (hit.isFromPlayer) {
+                val source = hit.resolvePlayerSource(deps.players)
+                val role =
+                    when (source) {
+                        rangerPlayer -> 0
+                        magePlayer -> 1
+                        else -> -1
+                    }
+                if (traceEnabled && role >= 0)
+                    println(
+                        "NYLO_IMPACT\t$tick\t$role\t${rangedCrabs[npc]?.key ?: -1}\t${hit.attackId ?: -1}\t${hit.damage}\t${npc.hitpoints}\t${hit.isThrall}\t${npc.visType.id}"
+                    )
+                if (role >= 0 && hit.isThrall) {
+                    thrallImpacts[role]++
+                    thrallDamage[role] += hit.damage
+                    if (traceEnabled)
+                        println(
+                            "NYLO_THRALL\t$tick\t$role\t${rangedCrabs[npc]?.key ?: -1}\t${hit.damage}"
+                        )
+                } else if (role >= 0) {
+                    // Applied runs inside the NPC queue iterator. Inspect remaining splats
+                    // only after that iterator finishes; a secondary hit must not release
+                    // an older primary from this source that is still airborne.
+                    hitReleases[npc] = (hitReleases[npc] ?: 0) or (1 shl role)
+                }
+            }
+        }
+
+    private fun releaseAppliedFlights() {
+        val releases = hitReleases.entries.iterator()
+        while (releases.hasNext()) {
+            val entry = releases.next()
+            var remaining = entry.value
+            val pendingSources = mutableSetOf<Player>()
+            val queued = entry.key.queueList.iterator()
+            if (queued != null) {
+                while (queued.hasNext()) {
+                    val hit = queued.next().args as? Hit ?: continue
+                    if (hit.isFromPlayer && !hit.isThrall)
+                        hit.resolvePlayerSource(deps.players)?.let(pendingSources::add)
+                }
+                queued.cleanUp()
+            }
+            for (role in 0..1) {
+                val bit = 1 shl role
+                val source = if (role == 0) rangerPlayer else magePlayer
+                if (remaining and bit == 0 || source in pendingSources) continue
+                if (role == 0) {
+                    rangedCrabs[entry.key]?.ownHitUntil = 0
+                    magicCrabs[entry.key]?.claimedUntil = 0
+                } else {
+                    magicCrabs[entry.key]?.ownHitUntil = 0
+                    rangedCrabs[entry.key]?.claimedUntil = 0
+                }
+                remaining = remaining and bit.inv()
+            }
+            if (remaining == 0) releases.remove() else entry.setValue(remaining)
+        }
+    }
+
+    fun onAttack(event: PlayerAttackTarget) =
+        with(event) {
+            val role =
+                when (player) {
+                    rangerPlayer -> 0
+                    magePlayer -> 1
+                    else -> return@with
+                }
+            if (traceEnabled) {
+                val pendingKey =
+                    if (role == 0) rangedPending?.target?.key else magicPending?.target?.key
+                val pendingRule = if (role == 0) rangedPending?.rule else magicPending?.rule
+                val worn =
+                    player.worn.mapIndexedNotNull { slot, obj -> obj?.let { "$slot:${it.id}" } }
+                println(
+                    "NYLO_PRIMARY\t$tick\t$role\t${rangedCrabs[target]?.key ?: -1}\t${player.worn[3]?.id}\t$pendingKey\t$pendingRule\t${target.hitpoints}\t${player.magicLvl}\t${player.rangedLvl}\t${worn.joinToString(",")}"
+                )
+            }
+            utilities[role]?.confirmedAttack(
+                if (role == 0) rangedPending?.weapon?.cooldown ?: 0
+                else magicPending?.weapon?.cooldown ?: 0
+            )
+            val bit = 1 shl role
+            val before = tickTargets[target] ?: 0
+            if (before != 0 && before and bit == 0) doubleUps++
+            tickTargets[target] = before or bit
+            targets[target] = (targets[target] ?: 0) or bit
+            attacks[role]++
+            attackedThisTick[role] = true
+            if (target === bossTarget) {
+                bossWeapons[role]?.let { bossReady[role] = tick + it.cooldown }
+                return@with
+            }
+            val partnerInFlight =
+                if (role == 0)
+                    magicCrabs[target]?.let { it.ownHitUntil > 0 && tick <= it.ownHitUntil } == true
+                else
+                    rangedCrabs[target]?.let { it.ownHitUntil > 0 && tick <= it.ownHitUntil } ==
+                        true
+            if (partnerInFlight) overlappingFlights++
+            if (role == 0) {
+                rangedPending
+                    ?.takeIf { rangedCrabs[target] === it.target }
+                    ?.let { ranger.attacked(it, tick + 1) }
+                rangedCrabs[target]?.let {
+                    // The real hit-application event releases this lease, including zero hits.
+                    // The bound also recovers if a target's queued hit is cancelled.
+                    it.ownHitUntil = tick + 32
+                    it.ownHitHp = 0
+                }
+                // awaitingHit includes its endpoint; partner claims exclude theirs.
+                // Both therefore cover the same bounded flight through tick + 32.
+                magicCrabs[target]?.let { it.claimedUntil = tick + 33 }
+            } else {
+                magicPending
+                    ?.takeIf { magicCrabs[target] === it.target }
+                    ?.let {
+                        mage.attacked(it, tick + 1, tick)
+                        utilities[1]?.confirmedMageAttack(it.rule)
+                    }
+                magicCrabs[target]?.let {
+                    it.ownHitUntil = tick + 32
+                    it.ownHitHp = 0
+                }
+                rangedCrabs[target]?.let { it.claimedUntil = tick + 33 }
+            }
+        }
+
+    /** Read already-rolled native hits outside the NPC queue processor. Never roll or edit hits. */
+    private fun queuedDamage(npc: Npc): Int {
+        var total = 0
+        val queued = npc.queueList.iterator() ?: return 0
+        try {
+            while (queued.hasNext()) {
+                val hit = queued.next().args as? Hit ?: continue
+                if (!hit.isFromPlayer) continue
+                val source = hit.resolvePlayerSource(deps.players)
+                if (source === rangerPlayer || source === magePlayer) total += hit.damage
+            }
+        } finally {
+            queued.cleanUp()
+        }
+        return total
+    }
+
+    fun onDamage(event: PlayerDamageRoll) =
+        with(event) {
+            if ((source === rangerPlayer || source === magePlayer) && damage > 0) positiveRolls++
+            if (traceEnabled && (source === rangerPlayer || source === magePlayer)) {
+                val role = if (source === rangerPlayer) 0 else 1
+                val npc = target as? Npc
+                println(
+                    "NYLO_ROLL\t$tick\t$role\t${rangedCrabs[npc]?.key ?: -1}\t${source.worn[3]?.id}\t$damage\t${distribution.range.first}\t${distribution.range.last}\t${distribution.raiseZero}"
+                )
+            }
+        }
+
+    fun step(at: Int) =
+        with(inputs) {
+            tick = at
+            tickTargets.clear()
+            attackedThisTick.fill(false)
+            val boss =
+                deps.npcs.firstOrNull {
+                    it.visType.id in 8354..8357 && deps.regions[it.coords]?.uid == region.uid
+                }
+            if (boss != null) {
+                stepBoss(boss)
+                return@with
+            }
+            val live =
+                deps.npcs.filter {
+                    it.visType.id in 8342..8353 && deps.regions[it.coords]?.uid == region.uid
+                }
+            val livingBefore = live.any { it.hitpoints > 0 && queues.death !in it.queueList }
+            rangedCrabs.keys.retainAll(live.toSet())
+            magicCrabs.keys.retainAll(live.toSet())
+            hitReleases.keys.retainAll(live.toSet())
+            val wave = rangerPlayer.vars[tob_varbits.progress_value].coerceIn(0, 31)
+            if (wave > rangedRoom.wave) {
+                rangedRoom.spawns[wave] = tick
+                magicRoom.spawns[wave] = tick
+            }
+            rangedRoom.wave = wave
+            magicRoom.wave = wave
+            rangedRoom.player = tile(rangerPlayer.coords)
+            magicRoom.player = tile(magePlayer.coords)
+            rangedRoom.specialEnergy = rangerPlayer.vars[varps.sa_energy]
+            magicRoom.specialEnergy = magePlayer.vars[varps.sa_energy]
+            utilities[1]?.observeMageBudget(magicRoom, tick)
+            rangedRoom.obstructed.clear()
+            magicRoom.obstructed.clear()
+            for (npc in live) {
+                val point = tile(npc.coords)
+                val id = npc.visType.id - 8342
+                val lane =
+                    when {
+                        point.x == 3281 -> 0
+                        point.x in 3309..3310 -> 2
+                        point.y == 4233 -> 1
+                        else -> 3
+                    }
+                val slot =
+                    if (lane == 1) {
+                        if (point.x == 3295) 'W' else 'E'
+                    } else if (lane != 3) {
+                        if (point.y == 4249) 'N' else 'S'
+                    } else 0.toChar()
+                if (!rangedCrabs.containsKey(npc)) {
+                    val key = ++serial
+                    rangedCrabs[npc] =
+                        RangerStrategy.Crab(
+                            key,
+                            npc.slotId,
+                            tick,
+                            wave,
+                            RangerStrategy.Lane.values()[lane],
+                            slot,
+                            id % 6 >= 3,
+                            RangerStrategy.Style.values()[id % 3],
+                            point,
+                        )
+                    magicCrabs[npc] =
+                        MageStrategy.Crab(
+                            key,
+                            npc.slotId,
+                            tick,
+                            wave,
+                            MageStrategy.Lane.values()[lane],
+                            slot,
+                            id % 6 >= 3,
+                            MageStrategy.Style.values()[id % 3],
+                            point,
+                        )
+                }
+                val pendingDamage = if (queuedDamageForecastEnabled) queuedDamage(npc) else -1
+                if (traceEnabled && queuedDamageForecastEnabled)
+                    println(
+                        "NYLO_FORECAST\t$tick\t${rangedCrabs.getValue(npc).key}\t${npc.hitpoints}\t$pendingDamage"
+                    )
+                rangedCrabs.getValue(npc).also {
+                    it.point = point
+                    it.style = RangerStrategy.Style.values()[id % 3]
+                    it.nulled = deps.behaviour.isNulled(npc, rangerPlayer)
+                    it.partnerNulled = deps.behaviour.isNulled(npc, magePlayer)
+                    it.hp = npc.hitpoints
+                    it.pendingDamage = pendingDamage
+                    it.dying = npc.hitpoints <= 0 || queues.death in npc.queueList
+                    if (
+                        !deps.rays.hasLineOfSight(
+                            rangerPlayer.coords,
+                            npc.coords,
+                            destWidth = npc.size,
+                            destLength = npc.size,
+                        )
+                    )
+                        rangedRoom.obstructed.add(it.key)
+                }
+                magicCrabs.getValue(npc).also {
+                    it.point = point
+                    it.style = MageStrategy.Style.values()[id % 3]
+                    it.nulled = deps.behaviour.isNulled(npc, magePlayer)
+                    it.partnerNulled = deps.behaviour.isNulled(npc, rangerPlayer)
+                    it.hp = npc.hitpoints
+                    it.pendingDamage = pendingDamage
+                    it.fighting = id >= 6
+                    it.dying = npc.hitpoints <= 0 || queues.death in npc.queueList
+                    if (
+                        !deps.rays.hasLineOfSight(
+                            magePlayer.coords,
+                            npc.coords,
+                            destWidth = npc.size,
+                            destLength = npc.size,
+                        )
+                    )
+                        magicRoom.obstructed.add(it.key)
+                }
+            }
+            // Identity maps must not make equal-score decisions depend on JVM identity hashes.
+            rangedRoom.crabs.clear()
+            rangedRoom.crabs.addAll(rangedCrabs.values.sortedBy { it.key })
+            magicRoom.crabs.clear()
+            magicRoom.crabs.addAll(magicCrabs.values.sortedBy { it.key })
+            val west19Due =
+                if (controlled.containsAll(setOf(0, 1))) ranger.west19PacketDue(rangedRoom, tick)
+                else -1
+            val rangerFoodDue = foodSlot(rangerPlayer, 0) != null
+            magicRoom.rangerWest19PacketFeasible =
+                west19Due >= tick &&
+                    rangerPlayer.actionDelay <= deps.clock.cycle + west19Due - tick &&
+                    !rangerFoodDue
+            if (traceEnabled && wave == 19 && tick <= magicRoom.spawns[19] + 3) {
+                println(
+                    listOf(
+                            "NYLO_WEST19",
+                            tick,
+                            west19Due,
+                            deps.clock.cycle,
+                            rangerPlayer.actionDelay,
+                            rangerFoodDue,
+                            magicRoom.rangerWest19PacketFeasible,
+                        )
+                        .joinToString("\t")
+                )
+            }
+            val ready = booleanArrayOf(tick >= rangedRoom.ready, tick >= magicRoom.ready)
+            val m = mage.decide(magicRoom, tick)
+            val magicUtilityBlocked =
+                utilities[1]?.step(
+                    wave,
+                    tick,
+                    magicRoom.ready,
+                    m.weapon == MageStrategy.Weapon.BARRAGE,
+                    ordinaryIdle =
+                        m.target == null && m.approach == null && m.reason.startsWith("Clear"),
+                ) ?: false
+            // Plan one immediate primary at a time. These provisional claims last only
+            // through planning; rejected attacks never become persistent partner claims.
+            val reserved =
+                if (
+                    controlled.containsAll(setOf(0, 1)) &&
+                        !magicUtilityBlocked &&
+                        ready[1] &&
+                        magePlayer.actionDelay <= deps.clock.cycle &&
+                        foodSlot(magePlayer, 1) == null &&
+                        m.target != null
+                ) {
+                    rangedRoom.crabs.firstOrNull { it.key == m.target.key }
+                } else null
+            val previousProvisionalClaim = reserved?.provisionalClaimUntil
+            if (reserved != null) {
+                // Preserve already-rolled damage and real flight leases. The partner's
+                // proposed attack has not rolled yet and reserves only this planning tick.
+                reserved.provisionalClaimUntil = maxOf(reserved.provisionalClaimUntil, tick + 1)
+            }
+            val r =
+                try {
+                    ranger.decide(rangedRoom, tick)
+                } finally {
+                    if (reserved != null) {
+                        reserved.provisionalClaimUntil = checkNotNull(previousProvisionalClaim)
+                    }
+                }
+            val rangedUtilityBlocked =
+                utilities[0]?.step(
+                    wave,
+                    tick,
+                    rangedRoom.ready,
+                    false,
+                    ordinaryIdle =
+                        r.target == null && r.approach == null && r.reason == "Reserve next packet",
+                ) ?: false
+            if (r.target != null && ready[0]) offensiveStyle[0] = r.weapon.style.ordinal
+            if (m.target != null && ready[1]) offensiveStyle[1] = m.weapon.style.ordinal
+            if (0 in controlled && !rangedUtilityBlocked) {
+                support(rangerPlayer, 0, offensiveStyle[0])
+                rangerPlayer.clearInteractionRoute()
+                equip(
+                    rangerPlayer,
+                    0,
+                    r.weapon.itemId,
+                    r.weapon.stance,
+                    r.weapon.style.ordinal,
+                    false,
+                )
+            }
+            if (1 in controlled && !magicUtilityBlocked) {
+                support(magePlayer, 1, offensiveStyle[1])
+                magePlayer.clearInteractionRoute()
+                equip(
+                    magePlayer,
+                    1,
+                    m.weapon.itemId,
+                    m.weapon.stance,
+                    m.weapon.style.ordinal,
+                    m.weapon == MageStrategy.Weapon.BARRAGE,
+                )
+            }
+            rangedPending = null
+            magicPending = null
+            val rn = rangedCrabs.entries.firstOrNull { it.value === (r.target ?: r.approach) }?.key
+            val mn = magicCrabs.entries.firstOrNull { it.value === (m.target ?: m.approach) }?.key
+            if (0 in controlled && !rangedUtilityBlocked) {
+                if (r.target != null && ready[0] && rn != null) {
+                    rangerPlayer.setVarp(varps.sa_attack, if (r.special) 1 else 0)
+                    rangerPlayer.opNpc2(rn)
+                    rangedPending = r
+                } else if (rn != null && r.approach != null)
+                    rangerPlayer.moveGameClick(approach(rangerPlayer, rn, r.weapon.range, r.tile))
+                else rangerPlayer.moveGameClick(coords(r.tile))
+            }
+            if (1 in controlled && !magicUtilityBlocked) {
+                if (m.target != null && ready[1] && mn != null) {
+                    magePlayer.setVarp(varps.sa_attack, if (m.special) 1 else 0)
+                    magePlayer.opNpc2(mn)
+                    magicPending = m
+                } else if (mn != null && m.approach != null)
+                    magePlayer.moveGameClick(approach(magePlayer, mn, m.weapon.range, m.tile))
+                else magePlayer.moveGameClick(coords(m.tile))
+            }
+            val rangerDelay = rangerPlayer.actionDelay - deps.clock.cycle
+            val mageDelay = magePlayer.actionDelay - deps.clock.cycle
+            afterCycle {
+                releaseAppliedFlights()
+                if (traceEnabled) {
+                    println(
+                        "NYLO_PLAYERS\t$tick\t${rangerPlayer.hitpoints},${magePlayer.hitpoints}\t${rangerPlayer.runEnergy},${magePlayer.runEnergy}\t${rangerPlayer.prayerLvl},${magePlayer.prayerLvl}"
+                    )
+                    for ((role, keys) in
+                        listOf(
+                            0 to rangedRoom.crabs.filter { it.nulled }.map { it.key },
+                            1 to magicRoom.crabs.filter { it.nulled }.map { it.key },
+                        )) if (keys.isNotEmpty())
+                        println("NYLO_NULL\t$tick\t$role\t${keys.joinToString(",")}")
+                    val rangedSnapshot =
+                        rangedRoom.crabs.joinToString(";") {
+                            listOf(
+                                    it.key,
+                                    it.wave,
+                                    tick - it.born,
+                                    it.style,
+                                    it.big,
+                                    it.hp,
+                                    it.point.x,
+                                    it.point.y,
+                                    it.claimedUntil,
+                                    it.ownHitUntil,
+                                    it.dying,
+                                )
+                                .joinToString(",")
+                        }
+                    val magicSnapshot =
+                        magicRoom.crabs.joinToString(";") {
+                            listOf(
+                                    it.key,
+                                    it.wave,
+                                    tick - it.born,
+                                    it.style,
+                                    it.big,
+                                    it.hp,
+                                    it.point.x,
+                                    it.point.y,
+                                    it.claimedUntil,
+                                    it.ownHitUntil,
+                                    it.dying,
+                                )
+                                .joinToString(",")
+                        }
+                    println(
+                        listOf(
+                                "NYLO_TRACE",
+                                tick,
+                                0,
+                                wave,
+                                ready[0],
+                                attackedThisTick[0],
+                                rangedRoom.player,
+                                r.weapon,
+                                r.target?.key ?: r.approach?.key ?: -1,
+                                r.rule,
+                                r.reason,
+                                rangedSnapshot,
+                            )
+                            .joinToString("\t")
+                    )
+                    println(
+                        listOf(
+                                "NYLO_TRACE",
+                                tick,
+                                1,
+                                wave,
+                                ready[1],
+                                attackedThisTick[1],
+                                magicRoom.player,
+                                m.weapon,
+                                m.target?.key ?: m.approach?.key ?: -1,
+                                m.rule,
+                                m.reason,
+                                magicSnapshot,
+                            )
+                            .joinToString("\t")
+                    )
+                    println(
+                        "NYLO_ENGINE\t$tick\t$rangerDelay,$mageDelay\t${rn?.hitpoints},${mn?.hitpoints}\t${tile(rangerPlayer.coords)},${tile(magePlayer.coords)}"
+                    )
+                }
+                if (attackedThisTick[0]) rangedRoom.ready = tick + r.weapon.cooldown
+                if (attackedThisTick[1]) magicRoom.ready = tick + m.weapon.cooldown
+                val livingAfter =
+                    deps.npcs.any {
+                        it.visType.id in 8342..8353 &&
+                            deps.regions[it.coords]?.uid == region.uid &&
+                            it.hitpoints > 0 &&
+                            queues.death !in it.queueList
+                    }
+                combatIdle.observe(livingBefore || livingAfter, attackedThisTick, ready)
+            }
+        }
+
+    private fun support(player: Player, role: Int, style: Int, bossProtection: Int? = null) =
+        with(inputs) {
+            val food = foodSlot(player, role)
+            if (food != null) {
+                // Native held-item handling consumes the manta and applies its three-tick
+                // bite/attack delay. The controller never replenishes an exhausted supply.
+                player.opHeld(food)
+                nextEat[role] = tick + 3
+            }
+            if (PrayerPolicy.restore(player.prayerLvl, 99, 25, tick, nextDrink[role])) {
+                val slot =
+                    listOf(143, 141, 139, 2434).firstNotNullOfOrNull { id ->
+                        player.inv.indices.firstOrNull { player.inv[it]?.id == id }
+                    }
+                if (slot != null) {
+                    player.opHeld(slot)
+                    nextDrink[role] = tick + 3
+                }
+            }
+            val offensive = listOf(varbits.piety, varbits.rigour, varbits.augury)
+            val protective =
+                listOf(
+                    varbits.protect_from_melee,
+                    varbits.protect_from_missiles,
+                    varbits.protect_from_magic,
+                )
+            var current = protective.indexOfFirst { player.vars[it] == 1 }
+            val bigs = IntArray(3)
+            val smalls = IntArray(3)
+            for ((npc, crab) in rangedCrabs) {
+                if (
+                    npc.visType.id !in 8348..8353 ||
+                        crab.dying ||
+                        !npc.faceEntity.isPlayer ||
+                        npc.faceEntity.playerSlot != player.slotId
+                )
+                    continue
+                val distance = crab.distance(tile(player.coords))
+                val kind = crab.style.ordinal
+                if (
+                    NylocasFlickers.passiveMelee(
+                        crab.wave,
+                        crab.lane.ordinal,
+                        crab.slot,
+                        kind,
+                        tick - crab.born,
+                    )
+                )
+                    continue
+                if (kind == 0) {
+                    if (!deps.bounds.touches(npc.avatar, player.avatar)) continue
+                } else if (distance !in 1..2) continue
+                if (
+                    !deps.rays.hasLineOfSight(
+                        npc.coords,
+                        player.coords,
+                        srcWidth = npc.size,
+                        srcLength = npc.size,
+                    )
+                )
+                    continue
+                (if (crab.big) bigs else smalls)[kind]++
+            }
+            current = bossProtection ?: PrayerPolicy.protection(bigs, smalls, current)
+            fun activate(prayer: VarBitType) {
+                if (player.vars[prayer] == 0 && player.prayerLvl > 0) {
+                    val component =
+                        deps.prayers.prayerComponents.entries
+                            .single { it.value.enabled.id == prayer.id }
+                            .key
+                    player.ifButton(component)
+                }
+            }
+            if (current >= 0) activate(protective[current])
+            activate(offensive[style])
+        }
+
+    private fun foodSlot(player: Player, role: Int): Int? =
+        if (player.hitpoints in 1..65 && tick >= nextEat[role])
+            player.inv.indices.firstOrNull { player.inv[it]?.id == 391 }
+        else null
+
+    /** Deliberately simple matching-style boss combat, using the same finite loadout and inputs. */
+    private fun stepBoss(boss: Npc) =
+        with(inputs) {
+            bossTarget = boss
+            for (role in controlled) {
+                val player = if (role == 0) rangerPlayer else magePlayer
+                player.clearInteractionRoute()
+                val weapon = bossWeapon(role, boss.visType.id)
+                bossWeapons[role] = weapon
+                if (weapon == null || boss.hitpoints <= 0 || queues.death in boss.queueList)
+                    continue
+                support(player, role, weapon.style, weapon.style)
+                equip(player, role, weapon.itemId, weapon.stance, weapon.style, false)
+                player.setVarp(varps.sa_attack, 0)
+                if (tick >= bossReady[role]) player.opNpc2(boss)
+            }
+            afterCycle {}
+        }
+
+    data class BossWeapon(val itemId: Int, val style: Int, val stance: Int, val cooldown: Int)
+
+    companion object {
+        /** Native IDs are melee=8355, magic=8356, ranged=8357; 8354 is unattackable spawning. */
+        fun bossWeapon(role: Int, nativeId: Int): BossWeapon? =
+            when (nativeId) {
+                8355 -> if (role == 0) BossWeapon(13652, 0, 1, 4) else BossWeapon(22325, 0, 1, 5)
+                8356 -> BossWeapon(31113, 2, 3, 3)
+                8357 -> if (role == 0) BossWeapon(20997, 1, 1, 5) else BossWeapon(12926, 1, 1, 2)
+                else -> null
+            }
+    }
+
+    private fun approach(player: Player, npc: Npc, range: Int, stage: Tile): CoordGrid {
+        val start = player.coords
+        val queue = ArrayDeque<Pair<CoordGrid, Int>>()
+        val visited = mutableSetOf(start)
+        queue.add(start to 0)
+        var destination = coords(stage)
+        var bestCost = Int.MAX_VALUE
+        while (queue.isNotEmpty()) {
+            val (point, steps) = queue.removeFirst()
+            if (steps * 100 > bestCost) break
+            val normalized = tile(point)
+            val target = tile(npc.coords)
+            val distance =
+                maxOf(
+                    target.x - normalized.x,
+                    normalized.x - target.x - npc.size + 1,
+                    target.y - normalized.y,
+                    normalized.y - target.y - npc.size + 1,
+                )
+            if (
+                distance in 1..range &&
+                    deps.rays.hasLineOfSight(
+                        point,
+                        npc.coords,
+                        destWidth = npc.size,
+                        destLength = npc.size,
+                    )
+            ) {
+                val cost = steps * 100 + normalized.distanceTo(stage)
+                if (cost < bestCost) {
+                    bestCost = cost
+                    destination = point
+                }
+            }
+            for (dx in -1..1) for (dy in -1..1) {
+                if (dx == 0 && dy == 0) continue
+                val next = point.translate(dx, dy)
+                val source = tile(next)
+                if (source.x !in 3280..3311 || source.y !in 4232..4254 || next in visited) continue
+                if (deps.steps.validated(point, next) != next) continue
+                visited += next
+                queue.add(next to steps + 1)
+            }
+        }
+        return destination
+    }
+
+    private fun tile(coords: CoordGrid): Tile =
+        deps.regions.normalizeCoords(coords).let { Tile(it.x, it.z, it.level) }
+
+    private fun coords(tile: Tile): CoordGrid = region.normal[CoordGrid(tile.x, tile.y, tile.plane)]
+
+    private fun armor(role: Int, style: Int): IntArray =
+        when {
+            role == 0 ->
+                intArrayOf(11664, 28955, 19547, 13072, 13073, 8842, 31097, objs.lightbearer.id)
+            style != 2 ->
+                intArrayOf(26382, 21295, 24780, 30753, 30756, 22981, 31097, objs.lightbearer.id)
+            else -> intArrayOf(21018, 21295, 12002, 21021, 21024, 31106, 31097, objs.lightbearer.id)
+        }
+
+    /** Finite encounter loadout: charge-bearing InvObjs stay in inventory/worn transactions. */
+    private fun provision(player: Player, role: Int) {
+        val normalHitpoints = player.hitpoints in 1..99
+        for (slot in player.inv.indices) player.inv[slot] = null
+        for (slot in player.worn.indices) player.worn[slot] = null
+        val weapons =
+            if (role == 0) RangerStrategy.Weapon.values().map { it.itemId }
+            else MageStrategy.Weapon.values().map { it.itemId }
+        val equipment = (armor(role, 1).toList() + armor(role, 2).toList() + weapons).distinct()
+        var slot = 0
+        for (id in equipment) {
+            player.inv[slot++] =
+                when (id) {
+                    31113,
+                    27275,
+                    22325 -> InvObj(id, 1, vars = 10000)
+                    11959,
+                    11230 -> InvObj(id, 10000)
+                    else -> InvObj(id, 1)
+                }
+        }
+        player.inv[slot++] = InvObj(objs.dragon_arrow, 10000)
+        if (role == 1)
+            for (rune in
+                listOf(
+                    if (utilitiesEnabled) 4694 else objs.water_rune.id,
+                    objs.death_rune.id,
+                    objs.blood_rune.id,
+                )) {
+                player.inv[slot++] = InvObj(rune, 100000)
+            }
+        repeat(4) { player.inv[slot++] = InvObj(2434, 1) }
+        check(slot <= player.inv.size) { "Nylocas loadout exceeds inventory capacity" }
+        equipOwned(player, objs.dragon_arrow.id)
+        equip(
+            player,
+            role,
+            if (role == 0) 20997 else 31113,
+            if (role == 0) 1 else 3,
+            if (role == 0) 1 else 2,
+            false,
+        )
+        // Initial equipment frees real inventory slots. Keep the 250 HP benchmark's
+        // supplies unchanged; normal-HP partners receive five finite manta rays once.
+        if (normalHitpoints) {
+            repeat(5) {
+                val free = checkNotNull(player.inv.indices.firstOrNull { player.inv[it] == null })
+                player.inv[free] = InvObj(391, 1)
+            }
+        }
+        if (utilitiesEnabled) NylocasBotUtilitySupplies.provision(player, role)
+    }
+
+    private fun equipOwned(player: Player, id: Int) {
+        if (player.worn.any { it?.id == id }) return
+        val slot = player.inv.indices.firstOrNull { player.inv[it]?.id == id } ?: return
+        deps.equipment.equip(player, slot, player.inv)
+    }
+
+    private fun equip(
+        player: Player,
+        role: Int,
+        id: Int,
+        stance: Int,
+        style: Int,
+        barrage: Boolean,
+    ) =
+        with(inputs) {
+            for (item in armor(role, style)) equipOwned(player, item)
+            equipOwned(player, id)
+            player.setVarp(varps.com_mode, stance)
+            player.setVarBit(varbits.autocast_set, if (barrage) 1 else 0)
+            if (barrage) player.setVarBit(varbits.autocast_spell, barrageId)
+        }
+}

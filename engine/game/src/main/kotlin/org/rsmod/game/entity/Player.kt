@@ -59,6 +59,9 @@ public class Player(
     public var clientCycle: ClientCycle = NoopClientCycle,
     override val avatar: PlayerAvatar = PlayerAvatar(),
 ) : PathingEntity() {
+    /** Temporary server-controlled companions have no account to persist on logout. */
+    public var saveAccountOnLogout: Boolean = true
+
     init {
         pendingFaceAngle = EntityFaceAngle.ZERO
         pendingSequence = EntitySeq.ZERO
