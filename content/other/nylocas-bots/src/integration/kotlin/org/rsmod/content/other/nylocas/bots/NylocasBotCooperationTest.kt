@@ -167,29 +167,29 @@ class NylocasBotCooperationTest {
         }
 
     @Test
-    fun GameTestState.`ready bots choose separate primaries before either input executes`() =
+    fun GameTestState.`independent policies can share the final fresh primary on the same tick`() =
         runInjectedGameTest(Dependencies::class, Modules, *scripts()) { deps ->
             deps.core.registerWeapons()
             multiway(deps.core)
             val room = createRegion(NylocasRoom.template)
             player.telejump(room.normal[CoordGrid(3295, 4248)])
             val mage = registerPlayer(coords = room.normal[CoordGrid(3296, 4248)])
-            prepare(player, 9, deps.core)
-            prepare(mage, 9, deps.core)
+            prepare(player, 31, deps.core)
+            prepare(mage, 31, deps.core)
             advance()
             val target =
                 spawnNpc(room.normal[CoordGrid(3300, 4250)], npcTypes[nylocas_npcs.small_magic]) {
                     baseHitpointsLvl = 8
                     hitpoints = 8
                 }
-            // Both uncoordinated policies really choose this primary. The test must fail
-            // without arbitration rather than passing because a fixed packet held a role.
+            // A proposed click is private. The same room and observed partner position
+            // must produce the same inputs when these independent policies play together.
             val rangedCrab =
                 RangerStrategy.Crab(
                         1,
                         target.slotId,
                         0,
-                        9,
+                        31,
                         RangerStrategy.Lane.SPLIT,
                         0.toChar(),
                         false,
@@ -202,7 +202,7 @@ class NylocasBotCooperationTest {
                         1,
                         target.slotId,
                         0,
-                        9,
+                        31,
                         MageStrategy.Lane.SPLIT,
                         0.toChar(),
                         false,
@@ -212,16 +212,18 @@ class NylocasBotCooperationTest {
                     .apply { hp = 8 }
             val rangedRoom =
                 RangerStrategy.Room().apply {
-                    wave = 9
+                    wave = 31
                     this.player = Tile(3295, 4248, 0)
-                    spawns[9] = 0
+                    spawns[31] = 0
+                    observePartner(Tile(3296, 4248, 0), 0)
                     crabs.add(rangedCrab)
                 }
             val magicRoom =
                 MageStrategy.Room().apply {
-                    wave = 9
+                    wave = 31
                     this.player = Tile(3296, 4248, 0)
-                    spawns[9] = 0
+                    spawns[31] = 0
+                    observePartner(Tile(3295, 4248, 0), 0)
                     crabs.add(magicCrab)
                 }
             assertEquals(rangedCrab, RangerStrategy().decide(rangedRoom, 0).target)
@@ -234,8 +236,8 @@ class NylocasBotCooperationTest {
             }
             eventBus.subscribeUnbound(NpcHitEvents.Applied::class.java) { controller.onHit(this) }
             controller.step(0)
-            assertEquals(1, primaries)
-            assertEquals(0, controller.doubleUps)
+            assertEquals(2, primaries)
+            assertEquals(1, controller.doubleUps)
         }
 
     @Test
@@ -389,11 +391,12 @@ class NylocasBotCooperationTest {
     @ParameterizedTest
     @CsvSource(
         "available,0,99,true,0",
-        "food,0,60,true,1",
+        "food,0,60,true,0",
         "delayed,10,99,true,1",
-        "human,0,99,false,1",
+        "human ready,0,99,false,0",
+        "human recovering,10,99,false,1",
     )
-    fun `west19 protection requires a controlled ranger with native packet availability`(
+    fun `west19 uses observed ranger position and cooldown for bots and humans`(
         scenario: String,
         nativeDelay: Int,
         rangerHp: Int,
