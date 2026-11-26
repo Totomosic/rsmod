@@ -185,11 +185,10 @@ constructor(
         lobby.spectator = host.takeIf { spectating }
     }
 
-    fun setCompanionReady(host: Player, companion: Player) {
-        lobbies.values
-            .firstOrNull { it.host === host && companion in it.companions }
-            ?.readyCompanions
-            ?.add(companion)
+    fun setCompanionReady(host: Player, companion: Player, ready: Boolean = true) {
+        val lobby =
+            lobbies.values.firstOrNull { it.host === host && companion in it.companions } ?: return
+        if (ready) lobby.readyCompanions.add(companion) else lobby.readyCompanions.remove(companion)
     }
 
     fun companionReady(region: Region): Boolean =

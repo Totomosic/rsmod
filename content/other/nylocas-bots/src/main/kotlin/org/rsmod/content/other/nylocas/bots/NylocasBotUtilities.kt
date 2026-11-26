@@ -65,7 +65,15 @@ class NylocasBotUtilities(
             if (player.worn[Wearpos.Ring.slot].isType(objs.lightbearer)) 25 else 50
     }
 
-    /** Call before entry, advancing real game cycles between calls. */
+    /** Pay the native Spellbook Swap stall before crossing the entrance. */
+    fun prepareEntry(): Boolean {
+        if (waitingForSwap()) return false
+        if (book() == 3) return true
+        if (clock.cycle >= nextClick && book() == 2) swap(3)
+        return false
+    }
+
+    /** Initial summon after arena entry; the cast can share a cycle with movement. */
     fun prepare(): Boolean {
         if (player.vars[thrall_varbits.active] == 1 && book() == 2) {
             prepared = true
@@ -111,6 +119,9 @@ class NylocasBotUtilities(
         if (clock.cycle < nextClick) return false
         if (player.vars[death_charge_varbits.cooldown] == 1) sawDeathCharge = true
         if (!prepared && player.vars[thrall_varbits.active] == 1) prepared = true
+        // The queued initial summon returns us to Lunar during input processing. Keep normal
+        // movement/attacks available this cycle without requesting another utility first.
+        if (!prepared) return false
 
         // The east scythe and west Dinh are one packet, even if wave 13
         // spawns between them. Its travel/cooldown must remain available.

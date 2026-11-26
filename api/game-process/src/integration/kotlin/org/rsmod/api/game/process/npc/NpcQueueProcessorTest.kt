@@ -1,6 +1,8 @@
 package org.rsmod.api.game.process.npc
 
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.rsmod.api.combat.commons.npc.queueCombatRetaliate
 import org.rsmod.api.death.plugin.NpcDeathScript
 import org.rsmod.api.hit.plugin.NpcHitScript
@@ -8,9 +10,36 @@ import org.rsmod.api.testing.GameTestState
 import org.rsmod.api.testing.factory.npcTypeFactory
 import org.rsmod.game.entity.npc.NpcMode
 import org.rsmod.game.hit.HitType
+import org.rsmod.game.movement.MoveRestrict
+import org.rsmod.game.movement.MoveSpeed
 import org.rsmod.map.CoordGrid
 
 class NpcQueueProcessorTest {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `ordinary NPC deaths still stop movement before the arrival delay`(
+        extraHit: Boolean,
+        state: GameTestState,
+    ) =
+        state.runGameTest(NpcHitScript::class, NpcDeathScript::class) {
+            val npc = spawnNpc(CoordGrid(0, 50, 50, 0, 0), man)
+            npc.moveRestrict = MoveRestrict.Normal
+            npc.defaultMoveSpeed = MoveSpeed.Walk
+            npc.setHunt(0)
+            npc.aiTimer(0)
+            for (x in 0..12) allocZoneCollision(npc.coords.translateX(x))
+            player.placeAt(npc.coords.translateZ(1))
+            advance(ticks = 2)
+            npc.walk(npc.coords.translateX(10))
+            advance()
+            assertTrue(npc.hasMovedThisCycle)
+            val beforeImpact = npc.coords
+            npc.queueHit(player, delay = 1, HitType.Melee, damage = 7)
+            if (extraHit) npc.queueHit(player, delay = 1, HitType.Melee, damage = 1)
+            advanceUntil(predicate = { !npc.isSlotAssigned }, timeoutTicks = 15)
+            assertEquals(beforeImpact.translateX(if (extraHit) 0 else 1), npc.coords)
+        }
+
     @Test
     fun GameTestState.`no death queue speed-up if last hit kills npc`() =
         runGameTest(NpcHitScript::class, NpcDeathScript::class) {

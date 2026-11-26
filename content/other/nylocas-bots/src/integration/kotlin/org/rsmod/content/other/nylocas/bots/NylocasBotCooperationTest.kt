@@ -44,10 +44,95 @@ import org.rsmod.game.entity.Player
 import org.rsmod.game.type.comp.ComponentType
 import org.rsmod.game.type.interf.IfButtonOp
 import org.rsmod.map.CoordGrid
+import org.rsmod.map.square.MapSquareKey
 import org.rsmod.plugin.scripts.PluginScript
 
 class NylocasBotCooperationTest {
     class Dependencies @Inject constructor(val core: NylocasBotDependencies)
+
+    @ParameterizedTest
+    @CsvSource("0,3293,4248,false", "1,3293,4248,false", "0,3296,4253,true", "1,3296,4253,true")
+    fun `each role walks to a firing tile before targeting a distant or hidden nylo`(
+        role: Int,
+        x: Int,
+        z: Int,
+        visibleAtStart: Boolean,
+        state: GameTestState,
+    ) = state.runInjectedGameTest(Dependencies::class, Modules, *scripts()) { deps ->
+        deps.core.registerWeapons()
+        multiway(deps.core)
+        copyMapLocs(state, MapSquareKey.from(NylocasRoom.arena), level = 0)
+        val room = createRegion(NylocasRoom.template)
+        val start = room.normal[CoordGrid(x, z)]
+        player.telejump(start)
+        val mage = registerPlayer(coords = start)
+        val actor = if (role == 0) player else mage
+        prepare(player, 31, deps.core)
+        prepare(mage, 31, deps.core)
+        advance()
+        val target = spawnNpc(room.normal[CoordGrid(3296, 4238)], npcTypes[nylocas_npcs.small_magic])
+        assertEquals(visibleAtStart, deps.core.rays.hasLineOfSight(start, target.coords))
+        val groundClicks = mutableListOf<CoordGrid>()
+        val npcClicks = mutableListOf<CoordGrid>()
+        val inputs = Inputs(this, onMove = { _, dest -> groundClicks.add(dest) },
+            onNpc = { source, npc ->
+                assertTrue(target === npc)
+                assertTrue(deps.core.rays.hasLineOfSight(source.coords, npc.coords))
+                npcClicks.add(source.coords)
+            })
+        val controller = NylocasBotController(inputs, deps.core, player, mage, room, setOf(role))
+        eventBus.subscribeUnbound(PlayerAttackTarget::class.java) { controller.onAttack(this) }
+        controller.step(0)
+        assertTrue(npcClicks.isEmpty())
+        assertEquals(1, groundClicks.size)
+        assertTrue(deps.core.rays.hasLineOfSight(groundClicks.single(), target.coords))
+        assertTrue(start != actor.coords)
+        for (tick in 1..12) {
+            if (controller.attacks[role] > 0) break
+            controller.step(tick)
+        }
+        assertTrue(npcClicks.isNotEmpty())
+        assertEquals(1, controller.attacks[role])
+    }
+
+    @Test
+    fun GameTestState.`ranger can hit an adjacent split while mage is still outside melee reach`() =
+        runInjectedGameTest(Dependencies::class, Modules, *scripts()) { deps ->
+            deps.core.registerWeapons()
+            multiway(deps.core)
+            val room = createRegion(NylocasRoom.template)
+            player.telejump(room.normal[CoordGrid(3292, 4253)])
+            val mage = registerPlayer(coords = room.normal[CoordGrid(3295, 4249)])
+            prepare(player, 29, deps.core)
+            prepare(mage, 29, deps.core)
+            advance()
+            // The dimmed body still counts towards the number of living nylocas.
+            spawnNpc(room.normal[CoordGrid(3300, 4244)], npcTypes[nylocas_npcs.small_melee])
+            val controller = NylocasBotController(Inputs(this), deps.core, player, mage, room)
+            player.actionDelay = deps.core.clock.cycle + 4
+            mage.actionDelay = deps.core.clock.cycle + 4
+            controller.step(0)
+
+            player.setVarBit(tob_varbits.progress_value, 31)
+            mage.setVarBit(tob_varbits.progress_value, 31)
+            player.telejump(room.normal[CoordGrid(3292, 4253)])
+            mage.telejump(room.normal[CoordGrid(3295, 4249)])
+            player.actionDelay = deps.core.clock.cycle
+            mage.actionDelay = deps.core.clock.cycle
+            val split =
+                spawnNpc(room.normal[CoordGrid(3292, 4254)], npcTypes[nylocas_npcs.small_melee]) {
+                    baseHitpointsLvl = 8
+                    hitpoints = 8
+                }
+            val launched = IntArray(2)
+            eventBus.subscribeUnbound(PlayerAttackTarget::class.java) {
+                controller.onAttack(this)
+                if (this.target === split) launched[if (this.player === mage) 1 else 0]++
+            }
+            controller.step(1)
+            assertEquals(1, launched[0])
+            assertEquals(0, launched[1])
+        }
 
     @Test
     fun GameTestState
@@ -381,14 +466,20 @@ class NylocasBotCooperationTest {
         }
     }
 
-    private class Inputs(private val scope: GameTestScope) : NylocasBotInputs {
+    private class Inputs(
+        private val scope: GameTestScope,
+        private val onMove: (Player, CoordGrid) -> Unit = { _, _ -> },
+        private val onNpc: (Player, Npc) -> Unit = { _, _ -> },
+    ) : NylocasBotInputs {
         override fun Player.opNpc2(npc: Npc) {
             val actor = this
+            onNpc(actor, npc)
             with(scope) { actor.opNpc2(npc, false) }
         }
 
         override fun Player.moveGameClick(destination: CoordGrid) {
             val actor = this
+            onMove(actor, destination)
             with(scope) { actor.moveGameClick(destination, 0) }
         }
 

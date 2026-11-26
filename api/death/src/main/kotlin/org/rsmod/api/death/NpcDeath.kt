@@ -44,8 +44,17 @@ constructor(
         animation: SeqType = access.param(params.death_anim),
         animationTicks: Int = seqTypes[animation].tickDuration,
         delayIfMoving: Boolean = true,
+        finishMovement: Boolean = false,
     ) {
-        access.death(npcRepo, seqTypes, players, animation, animationTicks, delayIfMoving)
+        access.death(
+            npcRepo,
+            seqTypes,
+            players,
+            animation,
+            animationTicks,
+            delayIfMoving,
+            finishMovement,
+        )
     }
 
     public suspend fun deathWithDrops(
@@ -114,13 +123,23 @@ public suspend fun StandardNpcAccess.death(
     animation: SeqType = param(params.death_anim),
     animationTicks: Int = seqTypes[animation].tickDuration,
     delayIfMoving: Boolean = true,
+    finishMovement: Boolean = false,
 ) {
     require(animationTicks > 0) { "Death animation duration must be positive: $animationTicks" }
     npc.deathState?.sequenceStarted = true
+    hideAllOps()
+    if (finishMovement && delayIfMoving && npc.hasMovedPreviousCycle) {
+        val state = checkNotNull(npc.deathState) { "Finishing movement requires a queued death" }
+        state.finishingMovement = true
+        try {
+            arriveDelay()
+        } finally {
+            state.finishingMovement = false
+        }
+    }
     walk(coords)
     noneMode()
-    hideAllOps()
-    if (delayIfMoving) arriveDelay()
+    if (delayIfMoving && !finishMovement) arriveDelay()
 
     val aggressivePlayer = npc.aggressivePlayer
     if (aggressivePlayer != null) {

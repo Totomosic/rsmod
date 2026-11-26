@@ -8,29 +8,41 @@ import org.rsmod.api.testing.GameTestState
 import org.rsmod.content.areas.dungeons.nylocas.NylocasRoom
 import org.rsmod.map.CoordGrid
 
-/** Exact native-map rays from timestamp29 control and combined-cutoff cleanup witnesses. */
+/** Native-map rays used to check proposed Eye casts against encounter geometry. */
 class NylocasMageCleanupRayTest {
     class Dependencies @Inject constructor(val rays: RayCastValidator)
 
     @ParameterizedTest
     @CsvSource(
-        "3295,4251,3292,4253", // control seed215613141308293 at270
-        "3295,4251,3299,4244",
-        "3296,4247,3292,4244", // combined seed191996532081100 at272
-        "3295,4250,3292,4244", // combined seed191996532081086 at287
-        "3295,4250,3300,4245",
+        "3295,4251,3292,4253,1", // control seed215613141308293 at270
+        "3295,4251,3299,4244,1",
+        "3296,4247,3292,4244,1", // combined seed191996532081100 at272
+        "3295,4250,3292,4244,1", // combined seed191996532081086 at287
+        "3295,4250,3300,4245,1",
+        "3296,4246,3290,4248,1", // wave 10, seed 191996532081087 at tick 68
+        "3296,4246,3291,4249,1",
+        "3291,4250,3290,4250,1", // wave 10, seed 144638338297708 at tick 70
+        "3295,4248,3304,4248,2", // East 18 at age five from two proposed staging positions
+        "3296,4248,3304,4248,2",
+        "3295,4248,3291,4252,1", // otherwise-idle support during wave 17
+        "3295,4248,3297,4245,1",
+        "3290,4249,3281,4248,2", // West 8 entrance from the staging tile
+        "3290,4246,3292,4244,1", // Mage at 250, seed 68409655670024
+        "3293,4248,3298,4244,1", // Ranger at 247, seed 68409655670027
+        "3296,4244,3301,4248,2", // East 27 parent at 264, seed 68409655670026
     )
-    fun `ready late29 magic split has native line of sight while mage chases melee`(
+    fun `mage has line of sight to the observed footprint`(
         sourceX: Int,
         sourceZ: Int,
         targetX: Int,
         targetZ: Int,
+        size: Int,
         state: GameTestState,
     ) =
         state.runInjectedGameTest(Dependencies::class) { deps ->
             val room = createRegion(NylocasRoom.template)
             val source = room.normal[CoordGrid(sourceX, sourceZ)]
             val target = room.normal[CoordGrid(targetX, targetZ)]
-            assertEquals(true, deps.rays.hasLineOfSight(source, target, destWidth = 1, destLength = 1))
+            assertEquals(true, deps.rays.hasLineOfSight(source, target, destWidth = size, destLength = size))
         }
 }

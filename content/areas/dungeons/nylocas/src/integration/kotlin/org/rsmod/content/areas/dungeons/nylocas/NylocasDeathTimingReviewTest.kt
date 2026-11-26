@@ -124,7 +124,14 @@ class NylocasDeathTimingReviewTest {
             assertEquals(expectedRemoval, removalTick - lethalTick)
             assertEquals(expectedRemoval - animationLength, animationTick - lethalTick)
             assertEquals(animationLength, removalTick - animationTick)
-            assertEquals(beforeImpact.translateX(if (moving && !accelerated) 1 else 0), npc.coords)
+            val steps =
+                when {
+                    !moving -> 0
+                    size == NylocasSize.Big -> if (accelerated) 1 else 2
+                    accelerated -> 0
+                    else -> 1
+                }
+            assertEquals(beforeImpact.translateX(steps), npc.coords)
         }
 
     @ParameterizedTest
@@ -236,10 +243,8 @@ class NylocasDeathTimingReviewTest {
             if (extraHit) npc.queueHit(player, delay = 1, HitType.Melee, damage = 1)
             advanceUntil(predicate = { !npc.isSlotAssigned }, timeoutTicks = 12)
             assertEquals(expectedRemoval, removalTick - lethalTick)
-            assertEquals(
-                beforeImpact.translateX(if (!justArrived && !extraHit) 1 else 0),
-                npc.coords,
-            )
+            val steps = if (justArrived || extraHit) 0 else if (size == NylocasSize.Big) 2 else 1
+            assertEquals(beforeImpact.translateX(steps), npc.coords)
         }
 
     companion object {

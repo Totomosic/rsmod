@@ -61,6 +61,7 @@ import org.rsmod.content.other.consumables.configs.consumable_objs
 import org.rsmod.content.other.nylocas.bots.nylocasUtilityScripts
 import org.rsmod.game.inv.InvObj
 import org.rsmod.map.CoordGrid
+import org.rsmod.map.square.MapSquareKey
 import org.rsmod.plugin.scripts.PluginScript
 
 /** Explicit offline batch job hosted by the real, unpaced game-cycle harness. */
@@ -116,6 +117,7 @@ class NylocasSimulationTest {
                     random.reseed(seed + trial)
                     deps.shuffled.reseed(seed + trial)
                     deps.registerWeapons()
+                    copyMapLocs(state, MapSquareKey.from(NylocasRoom.arena), level = 0)
                     val sourceBarrier = placeMapLoc(CoordGrid(3295, 4255), nylocas_locs.barrier)
                     val eastSource = placeMapLoc(CoordGrid(3296, 4255), nylocas_locs.barrier)
                     val room = createRegion(NylocasRoom.template)
@@ -213,16 +215,38 @@ class NylocasSimulationTest {
                                 else NyloMaxHit.Off,
                         ),
                     )
-                    val preparedAgents =
+                    if (utilitiesEnabled) {
+                        val summons = mutableSetOf<String>()
+                        val expected =
+                            setOf("arceuus_thrall_ghost_greater", "arceuus_thrall_skeleton_greater")
+                        eventBus.subscribeUnbound(GameLifecycle.LateCycle::class.java) {
+                            if (summons.size < expected.size)
+                                for (npc in deps.npcs) {
+                                    val name = npc.visType.internalName ?: continue
+                                    if (name !in expected || name in summons) continue
+                                    val tile = deps.regions.normalizeCoords(npc.coords)
+                                    check(
+                                        deps.regions[npc.coords]?.uid == room.uid &&
+                                            tile.level == 0 &&
+                                            tile.x in 3289..3302 &&
+                                            tile.z in 4242..4254
+                                    ) {
+                                        "Initial $name was summoned outside the arena at $tile"
+                                    }
+                                    summons.add(name)
+                                }
+                        }
+                    }
+                    val provisionedAgents =
                         if (utilitiesEnabled) {
                             NylocasServerAgents(this, deps, player, magePlayer, room).also { agents
                                 ->
                                 var preparationTicks = 0
                                 while (
-                                    !agents.prepareUtilities() && preparationTicks++ < 40
+                                    !agents.prepareEntryUtilities() && preparationTicks++ < 40
                                 ) advance()
-                                check(agents.prepareUtilities()) {
-                                    "Native pre-entry thrall preparation failed"
+                                check(agents.prepareEntryUtilities()) {
+                                    "Native pre-entry Spellbook Swap failed"
                                 }
                             }
                         } else null
@@ -241,7 +265,8 @@ class NylocasSimulationTest {
                         "Mage did not enter"
                     }
                     val agents =
-                        preparedAgents ?: NylocasServerAgents(this, deps, player, magePlayer, room)
+                        provisionedAgents
+                            ?: NylocasServerAgents(this, deps, player, magePlayer, room)
                     val stalls = NylocasSimulationStalls()
                     eventBus.subscribeUnbound(GameLifecycle.EndCycle::class.java) {
                         client.filterIsInstance<MessageGame>().forEach {
@@ -249,6 +274,7 @@ class NylocasSimulationTest {
                         }
                     }
                     var tick = 0
+                    val firstAgentCycle = deps.clock.cycle
                     var status = "timeout"
                     while (tick < maxTicks) {
                         if (deps.npcs.any { it.visType.id in 8354..8357 }) {
@@ -261,6 +287,9 @@ class NylocasSimulationTest {
                         }
                         agents.step(tick)
                         tick++
+                    }
+                    check(deps.clock.cycle - firstAgentCycle == tick) {
+                        "Every agent preparation/combat cycle must count toward room time"
                     }
                     if (deps.npcs.any { it.visType.id in 8354..8357 }) status = "completed"
                     else if (player.hitpoints <= 0 || magePlayer.hitpoints <= 0) status = "death"

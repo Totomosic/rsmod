@@ -94,6 +94,7 @@ import org.rsmod.content.areas.dungeons.nylocas.nylocas_spots
 import org.rsmod.content.areas.dungeons.nylocas.tob_varbits
 import org.rsmod.content.other.special.attacks.melee.DinhsBulwarkSpecialAttack
 import org.rsmod.content.other.special.weapons.configs.special_weapon_objs
+import org.rsmod.content.other.special.weapons.magic.EyeOfAyakWeapons
 import org.rsmod.content.other.special.weapons.melee.ScytheOfViturWeapons
 import org.rsmod.content.other.special.weapons.melee.SulphurBladesWeapons
 import org.rsmod.content.other.special.weapons.ranged.BlackChinchompaWeapons
@@ -120,6 +121,78 @@ import org.rsmod.routefinder.collision.CollisionFlagMap
 import org.rsmod.routefinder.flag.CollisionFlag
 
 class NylocasDamageTest {
+    @ParameterizedTest
+    @CsvSource("3295, 4243, false", "3296, 4244, false", "3295, 4243, true", "3296, 4244, true")
+    fun `wave 4 first Ayak kill finishes its lane step before splitting`(
+        x: Int,
+        z: Int,
+        extraHit: Boolean,
+        state: GameTestState,
+    ) =
+        state.runDamageTest(
+            PvNCombatScript::class,
+            WeaponAttackTypesScript::class,
+            NylocasDeaths::class,
+            TheatreRaid::class,
+            entryBarrier = true,
+        ) { deps, room ->
+            val barrier = placeMapLoc(room.normal[CoordGrid(3295, 4255)], nylocas_locs.barrier)
+            player.telejump(room.normal[CoordGrid(3295, 4256)])
+            advance()
+            deps.raid.start(
+                player,
+                TheatreRaidOptions(startingWave = 4, nyloMaxHit = NyloMaxHit.AllWeapons),
+            )
+            player.opLoc1(barrier)
+            advance()
+            player.resumePauseButton(components.chatmenu_pbutton, sub = 1)
+            advanceUntil(predicate = { player.vars[tob_varbits.progress_value] == 4 })
+            val parent = deps.npcs.single { it.visType.id == nylocas_npcs.big_magic.id }
+            val spawnCycle = deps.clock.cycle - 1
+            player.telejump(room.normal[CoordGrid(x, z)])
+            advance(ticks = 2)
+            val impacts = mutableListOf<Pair<Int, Int>>()
+            val positions = mutableMapOf<Int, CoordGrid>()
+            var removalAge = -1
+            eventBus.subscribeKeyed(NpcHitEvents.Impact::class.java, parent.id.toLong()) {
+                if (npc === parent) impacts += (deps.clock.cycle - spawnCycle) to hit.damage
+            }
+            eventBus.subscribeUnbound(GameLifecycle.NpcsProcessed::class.java) {
+                if (parent.isSlotAssigned)
+                    positions[deps.clock.cycle - spawnCycle] =
+                        deps.regions.normalizeCoords(parent.coords)
+            }
+            eventBus.subscribeUnbound(NpcStateEvents.Delete::class.java) {
+                if (npc === parent) removalAge = deps.clock.cycle - spawnCycle
+            }
+            with(deps.eye) { deps.weaponRepo.register(deps.weaponManager) }
+            player.righthand = InvObj(special_weapon_objs.eye_of_ayak)
+            // Native player processing casts at spawn+3, after the big has moved.
+            player.opNpc2(parent)
+            advance()
+            assertEquals(3, deps.clock.cycle - spawnCycle - 1)
+            assertEquals(1, parent.pendingHits().size)
+            player.clearInteractionRoute()
+            if (extraHit) parent.queueHit(player, delay = 3, HitType.Magic, damage = 1)
+            advanceUntil(predicate = { !parent.isSlotAssigned }, timeoutTicks = 15)
+
+            // Recorded first-hit kills: 99bb6fb3-029d-4aa8-baa0-aa74c4eddee4 has
+            // cast/zero/final-step/splits at 19/22/23/29 (wave 4 spawns at 16).
+            // 0c25e13d-045e-4362-a7e3-e4cf83f229a8 removes at 28 at y4239.
+            // Raw recordings do not identify extra splats; that branch is controlled here.
+            assertEquals(if (extraHit) listOf(6 to 16, 6 to 0) else listOf(6 to 16), impacts)
+            assertEquals(if (extraHit) 12 else 13, removalAge)
+            assertEquals(CoordGrid(3295, 4239), positions[6])
+            val finalAnchor = CoordGrid(3295, if (extraHit) 4239 else 4240)
+            assertEquals(finalAnchor, positions[7])
+            assertEquals(finalAnchor, deps.regions.normalizeCoords(parent.coords))
+            assertTrue((7 until removalAge).all { positions[it] == finalAnchor })
+            for (offset in 0..1) {
+                val tile = room.normal[finalAnchor.translate(offset, offset)]
+                assertEquals(1, deps.npcs.count { it.size == 1 && it.coords == tile })
+            }
+        }
+
     @ParameterizedTest
     @CsvSource("false, false", "false, true", "true, false", "true, true")
     fun `bulwark hits the entering big before its southwest tile enters without voiding energy`(
@@ -1138,6 +1211,7 @@ class NylocasDamageTest {
         val chins: BlackChinchompaWeapons,
         val scythe: ScytheOfViturWeapons,
         val sulphurBlades: SulphurBladesWeapons,
+        val eye: EyeOfAyakWeapons,
         val weapons: WeaponRegistry,
         val weaponRepo: WeaponRepository,
         val weaponManager: WeaponAttackManager,

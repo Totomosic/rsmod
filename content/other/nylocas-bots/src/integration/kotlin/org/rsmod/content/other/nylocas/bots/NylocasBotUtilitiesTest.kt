@@ -87,7 +87,7 @@ class NylocasBotUtilitiesTest {
             val room = createRegion(NylocasRoom.template)
             player.telejump(room.normal[CoordGrid(3295, 4254)])
             val client = NylocasBotClient(deps.handlers)
-            val bot = registerPlayer(coords = room.normal[CoordGrid(3296, 4254)], client = client)
+            val bot = registerPlayer(coords = room.normal[CoordGrid(3296, 4256)], client = client)
             bot.observerUUID = bot.uuid
             for (stat in
                 listOf(
@@ -119,7 +119,25 @@ class NylocasBotUtilitiesTest {
                     deferMageThrallRenewal = deferRenewal,
                 )
             deps.tick(client)
+            var entryReady = false
+            repeat(10) {
+                if (!entryReady) entryReady = controller.prepareEntryUtilities()
+                assertFalse(controller.prepareUtilities())
+                deps.tick(client)
+            }
+            assertTrue(entryReady)
+            assertEquals(3, bot.vars[varbits.spellbook])
+            assertEquals(0, bot.vars[thrall_varbits.active])
             val cosmicBefore = bot.inv.filterNotNull().sumOf { if (it.id == 564) it.count else 0 }
+            bot.telejump(room.normal[CoordGrid(3296, 4254)])
+            val origin = bot.coords
+            val delayBefore = bot.actionDelay
+            assertFalse(controller.prepareUtilities())
+            with(client) { bot.moveGameClick(origin.translateZ(-2)) }
+            deps.tick(client)
+            assertEquals(1, bot.vars[thrall_varbits.active])
+            assertNotEquals(origin, bot.coords)
+            assertEquals(delayBefore, bot.actionDelay)
             var prepared = false
             repeat(16) {
                 if (!prepared) prepared = controller.prepareUtilities()
@@ -130,7 +148,7 @@ class NylocasBotUtilitiesTest {
             assertEquals(2, bot.vars[varbits.spellbook])
             assertEquals(93, bot.stats[stats.prayer])
             assertEquals(
-                cosmicBefore - 3,
+                cosmicBefore - 1,
                 bot.inv.filterNotNull().sumOf { if (it.id == 564) it.count else 0 },
             )
             val thrallName =

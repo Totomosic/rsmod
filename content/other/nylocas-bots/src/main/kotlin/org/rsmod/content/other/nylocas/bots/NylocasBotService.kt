@@ -126,11 +126,11 @@ constructor(
                 partners.add(createBot(host, botRole, slot))
             }
             val session = Session(host, room, partners, spectating)
-            session.utilityReady = !features.utilitiesEnabled
+            session.entryReady = !features.utilitiesEnabled
             if (spectating) {
-                raid.reserveSpectatorLobby(host, partners.map { it.bot }, session.utilityReady)
+                raid.reserveSpectatorLobby(host, partners.map { it.bot }, session.entryReady)
             } else {
-                raid.reserveDuoLobby(host, partners.single().bot, session.utilityReady)
+                raid.reserveDuoLobby(host, partners.single().bot, session.entryReady)
             }
             sessions[host] = session
             host.mes(
@@ -298,17 +298,13 @@ constructor(
             }
             if (following) continue
             if (
-                !s.utilityReady &&
-                    s.partners.all { deps.regions.normalizeCoords(it.bot.coords).z in 4256..4275 }
+                features.utilitiesEnabled &&
+                    !s.entered &&
+                    s.partners.all { deps.regions.normalizeCoords(it.bot.coords).z in 4256..4258 }
             ) {
-                if (controller(s).prepareUtilities()) {
-                    s.utilityReady = true
-                    s.partners.forEach { raid.setCompanionReady(s.host, it.bot) }
-                    s.host.mes(
-                        "Your Nylocas bots have prepared their thralls and are ready to enter."
-                    )
-                }
-                continue
+                s.entryReady = controller(s).prepareEntryUtilities()
+                s.partners.forEach { raid.setCompanionReady(s.host, it.bot, s.entryReady) }
+                if (!s.entryReady) continue
             }
             val roomStarted = s.host.vars[tob_varbits.progress_type] != 0
             if (s.waveComplete) {
@@ -316,7 +312,7 @@ constructor(
                 continue
             }
             if (!roomStarted) {
-                if (s.spectating && s.utilityReady && !s.entered) {
+                if (s.spectating && s.entryReady && !s.entered) {
                     encounter.enterSpectatorCompanions(s.host, s.partners.map { it.bot }, s.region)
                 }
                 continue
@@ -400,7 +396,7 @@ constructor(
         var stopping = false
         var waveComplete = false
         var entered = false
-        var utilityReady = true
+        var entryReady = true
     }
 
     private class Partner(val bot: Player, val role: Int, val client: NylocasBotClient) {

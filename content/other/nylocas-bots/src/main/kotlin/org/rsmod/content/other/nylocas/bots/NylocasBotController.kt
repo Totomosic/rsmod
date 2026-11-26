@@ -51,6 +51,7 @@ import org.rsmod.game.area.AreaIndex
 import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.NpcList
 import org.rsmod.game.entity.Player
+import org.rsmod.game.entity.PlayerAvatar
 import org.rsmod.game.entity.PlayerList
 import org.rsmod.game.entity.util.ShuffledPlayerList
 import org.rsmod.game.hit.Hit
@@ -131,9 +132,31 @@ open class NylocasBotController(
             }
         else emptyMap()
 
+    private var initialUtilitiesReady = utilities.isEmpty()
+
+    fun prepareEntryUtilities(): Boolean {
+        var ready = true
+        for (utility in utilities.values) if (!utility.prepareEntry()) ready = false
+        return ready
+    }
+
     fun prepareUtilities(): Boolean {
+        if (initialUtilitiesReady) return true
+        // Only the summon belongs inside; Spellbook Swap is prepared before entry.
+        if (
+            utilities.keys.any { role ->
+                val player = if (role == 0) rangerPlayer else magePlayer
+                val tile = deps.regions.normalizeCoords(player.coords)
+                deps.regions[player.coords]?.uid != region.uid ||
+                    tile.level != 0 ||
+                    tile.x !in 3289..3302 ||
+                    tile.z !in 4242..4254
+            }
+        )
+            return false
         var ready = true
         for (utility in utilities.values) if (!utility.prepare()) ready = false
+        initialUtilitiesReady = ready
         return ready
     }
 
@@ -343,6 +366,8 @@ open class NylocasBotController(
             tick = at
             tickTargets.clear()
             attackedThisTick.fill(false)
+            // Summoning preserves attack delay and shares this cycle's movement/attack inputs.
+            prepareUtilities()
             val boss =
                 deps.npcs.firstOrNull {
                     it.visType.id in 8354..8357 && deps.regions[it.coords]?.uid == region.uid
@@ -368,11 +393,13 @@ open class NylocasBotController(
             magicRoom.wave = wave
             rangedRoom.player = tile(rangerPlayer.coords)
             magicRoom.player = tile(magePlayer.coords)
+            magicRoom.rangerPosition = rangedRoom.player
             rangedRoom.specialEnergy = rangerPlayer.vars[varps.sa_energy]
             magicRoom.specialEnergy = magePlayer.vars[varps.sa_energy]
             utilities[1]?.observeMageBudget(magicRoom, tick)
             rangedRoom.obstructed.clear()
             magicRoom.obstructed.clear()
+            magicRoom.dinhObstructed.clear()
             for (npc in live) {
                 val point = tile(npc.coords)
                 val id = npc.visType.id - 8342
@@ -421,6 +448,13 @@ open class NylocasBotController(
                     println(
                         "NYLO_FORECAST\t$tick\t${rangedCrabs.getValue(npc).key}\t${npc.hitpoints}\t$pendingDamage"
                     )
+                // The room observes the split one cycle after the native animation delay ends.
+                val splitAt =
+                    if (npc.size == 2 && npc.hitpoints <= 0 && npc.deathState?.animationStarted == true)
+                        tick + (npc.delay - deps.clock.cycle).coerceAtLeast(0) + 1
+                    else -1
+                if (traceEnabled && splitAt >= 0 && wave in 1..19)
+                    println("NYLO_SPLIT_CLOCK\t$tick\t${rangedCrabs.getValue(npc).key}\t$splitAt")
                 rangedCrabs.getValue(npc).also {
                     it.point = point
                     it.style = RangerStrategy.Style.values()[id % 3]
@@ -428,6 +462,7 @@ open class NylocasBotController(
                     it.partnerNulled = deps.behaviour.isNulled(npc, magePlayer)
                     it.hp = npc.hitpoints
                     it.pendingDamage = pendingDamage
+                    if (splitAt >= 0) it.observeSplitAt(splitAt)
                     it.dying = npc.hitpoints <= 0 || queues.death in npc.queueList
                     if (
                         !deps.rays.hasLineOfSight(
@@ -446,6 +481,7 @@ open class NylocasBotController(
                     it.partnerNulled = deps.behaviour.isNulled(npc, rangerPlayer)
                     it.hp = npc.hitpoints
                     it.pendingDamage = pendingDamage
+                    if (splitAt >= 0) it.observeSplitAt(splitAt)
                     it.fighting = id >= 6
                     it.dying = npc.hitpoints <= 0 || queues.death in npc.queueList
                     if (
@@ -457,6 +493,9 @@ open class NylocasBotController(
                         )
                     )
                         magicRoom.obstructed.add(it.key)
+                    // Dinh's secondary search casts to the south-west square of a big.
+                    if (it.big && wave >= 21 && !deps.rays.hasLineOfSight(magePlayer.coords, npc.coords))
+                        magicRoom.dinhObstructed.add(it.key)
                 }
             }
             // Identity maps must not make equal-score decisions depend on JVM identity hashes.
@@ -488,6 +527,10 @@ open class NylocasBotController(
             }
             val ready = booleanArrayOf(tick >= rangedRoom.ready, tick >= magicRoom.ready)
             val m = mage.decide(magicRoom, tick)
+            val magicCrab = m.target ?: m.approach
+            val magicSight = magicCrab != null && magicCrab.key !in magicRoom.obstructed
+            val mageCanClick = m.target != null && magicSight &&
+                withinOneCycle(m.target.distance(magicRoom.player), m.weapon.range)
             val magicUtilityBlocked =
                 utilities[1]?.step(
                     wave,
@@ -506,7 +549,7 @@ open class NylocasBotController(
                         ready[1] &&
                         magePlayer.actionDelay <= deps.clock.cycle &&
                         foodSlot(magePlayer, 1) == null &&
-                        m.target != null
+                        mageCanClick
                 ) {
                     rangedRoom.crabs.firstOrNull { it.key == m.target.key }
                 } else null
@@ -536,7 +579,12 @@ open class NylocasBotController(
             if (r.target != null && ready[0]) offensiveStyle[0] = r.weapon.style.ordinal
             if (m.target != null && ready[1]) offensiveStyle[1] = m.weapon.style.ordinal
             if (0 in controlled && !rangedUtilityBlocked) {
-                support(rangerPlayer, 0, offensiveStyle[0])
+                support(
+                    rangerPlayer,
+                    0,
+                    offensiveStyle[0],
+                    deferFood = canDeferSouth30Food(r, rangedRoom, ready[0]),
+                )
                 rangerPlayer.clearInteractionRoute()
                 equip(
                     rangerPlayer,
@@ -561,25 +609,23 @@ open class NylocasBotController(
             }
             rangedPending = null
             magicPending = null
-            val rn = rangedCrabs.entries.firstOrNull { it.value === (r.target ?: r.approach) }?.key
-            val mn = magicCrabs.entries.firstOrNull { it.value === (m.target ?: m.approach) }?.key
+            val rangedCrab = r.target ?: r.approach
+            val rn = rangedCrabs.entries.firstOrNull { it.value === rangedCrab }?.key
+            val mn = magicCrabs.entries.firstOrNull { it.value === magicCrab }?.key
             if (0 in controlled && !rangedUtilityBlocked) {
-                if (r.target != null && ready[0] && rn != null) {
-                    rangerPlayer.setVarp(varps.sa_attack, if (r.special) 1 else 0)
-                    rangerPlayer.opNpc2(rn)
-                    rangedPending = r
-                } else if (rn != null && r.approach != null)
-                    rangerPlayer.moveGameClick(approach(rangerPlayer, rn, r.weapon.range, r.tile))
-                else rangerPlayer.moveGameClick(coords(r.tile))
+                val inSight = rangedCrab != null && rangedCrab.key !in rangedRoom.obstructed
+                val canClick = r.target != null && inSight &&
+                    withinOneCycle(r.target.distance(rangedRoom.player), r.weapon.range)
+                if (queueWaveInput(
+                    rangerPlayer, 0, rn, rangedCrab?.key, r.weapon.range, r.tile, r.special,
+                    click = ready[0] && canClick, inSight = inSight,
+                )) rangedPending = r
             }
             if (1 in controlled && !magicUtilityBlocked) {
-                if (m.target != null && ready[1] && mn != null) {
-                    magePlayer.setVarp(varps.sa_attack, if (m.special) 1 else 0)
-                    magePlayer.opNpc2(mn)
-                    magicPending = m
-                } else if (mn != null && m.approach != null)
-                    magePlayer.moveGameClick(approach(magePlayer, mn, m.weapon.range, m.tile))
-                else magePlayer.moveGameClick(coords(m.tile))
+                if (queueWaveInput(
+                    magePlayer, 1, mn, magicCrab?.key, m.weapon.range, m.tile, m.special,
+                    click = ready[1] && mageCanClick, inSight = magicSight,
+                )) magicPending = m
             }
             val rangerDelay = rangerPlayer.actionDelay - deps.clock.cycle
             val mageDelay = magePlayer.actionDelay - deps.clock.cycle
@@ -680,10 +726,48 @@ open class NylocasBotController(
             }
         }
 
-    private fun support(player: Player, role: Int, style: Int, bossProtection: Int? = null) =
+    private fun canDeferSouth30Food(
+        decision: RangerStrategy.Decision,
+        room: RangerStrategy.Room,
+        ready: Boolean,
+    ): Boolean {
+        val player = rangerPlayer
+        val target = decision.target ?: return false
+        if (
+            !ready || player.actionDelay > deps.clock.cycle || player.hitpoints !in 55..65 ||
+                player.prayerLvl <= 0 || decision.rule != "South chin flicker 30" ||
+            decision.weapon != RangerStrategy.Weapon.CHIN || tick != target.born + 5 ||
+                target.key in room.obstructed || !withinOneCycle(target.distance(room.player), decision.weapon.range)
+        ) {
+            return false
+        }
+        // Keep a health margin after already-rolled damage due before the next chance to eat.
+        val iterator = player.queueList.iterator() ?: return true
+        var immediateDamage = 0
+        try {
+            while (iterator.hasNext()) {
+                val queued = iterator.next()
+                if (queued.remainingCycles <= 1) immediateDamage += (queued.args as? Hit)?.damage ?: 0
+            }
+        } finally {
+            iterator.cleanUp()
+        }
+        return player.hitpoints - immediateDamage >= 55
+    }
+
+    private fun support(
+        player: Player,
+        role: Int,
+        style: Int,
+        bossProtection: Int? = null,
+        deferFood: Boolean = false,
+    ) =
         with(inputs) {
             val food = foodSlot(player, role)
-            if (food != null) {
+            if (food != null && deferFood && traceEnabled) {
+                println("NYLO_FOOD_DEFER\t$tick\t$role\t${player.hitpoints}\tSouth chin flicker 30")
+            }
+            if (food != null && !deferFood) {
                 // Native held-item handling consumes the manta and applies its three-tick
                 // bite/attack delay. The controller never replenishes an exhausted supply.
                 player.opHeld(food)
@@ -794,8 +878,39 @@ open class NylocasBotController(
             }
     }
 
+    // A running player and an incoming lane nylo can close three tiles in the launch cycle.
+    private fun withinOneCycle(distance: Int, range: Int): Boolean = distance <= range + 3
+
+    private fun queueWaveInput(
+        player: Player,
+        role: Int,
+        npc: Npc?,
+        key: Int?,
+        range: Int,
+        stage: Tile,
+        special: Boolean,
+        click: Boolean,
+        inSight: Boolean,
+    ): Boolean = with(inputs) {
+        if (npc != null && click) {
+            player.setVarp(varps.sa_attack, if (special) 1 else 0)
+            player.opNpc2(npc)
+            if (traceEnabled) println("NYLO_INPUT\t$tick\t$role\t$key\tattack\t$inSight\t${tile(npc.coords)}")
+            return@with true
+        }
+        val destination = if (npc == null) coords(stage) else approach(player, npc, range, stage)
+        player.moveGameClick(destination)
+        if (traceEnabled)
+            println("NYLO_INPUT\t$tick\t$role\t${key ?: -1}\tmove\t$inSight\t${tile(destination)}")
+        false
+    }
+
     private fun approach(player: Player, npc: Npc, range: Int, stage: Tile): CoordGrid {
         val start = player.coords
+        val target = tile(npc.coords)
+        fun seesTarget(point: CoordGrid) =
+            deps.rays.hasLineOfSight(point, npc.coords, destWidth = npc.size, destLength = npc.size)
+        val meleePosition = if (range == 1) PlayerAvatar() else null
         val queue = ArrayDeque<Pair<CoordGrid, Int>>()
         val visited = mutableSetOf(start)
         queue.add(start to 0)
@@ -805,7 +920,6 @@ open class NylocasBotController(
             val (point, steps) = queue.removeFirst()
             if (steps * 100 > bestCost) break
             val normalized = tile(point)
-            val target = tile(npc.coords)
             val distance =
                 maxOf(
                     target.x - normalized.x,
@@ -813,15 +927,9 @@ open class NylocasBotController(
                     target.y - normalized.y,
                     normalized.y - target.y - npc.size + 1,
                 )
-            if (
-                distance in 1..range &&
-                    deps.rays.hasLineOfSight(
-                        point,
-                        npc.coords,
-                        destWidth = npc.size,
-                        destLength = npc.size,
-                    )
-            ) {
+            meleePosition?.coords = point
+            if (distance in 1..range && seesTarget(point) &&
+                (meleePosition == null || deps.bounds.touches(meleePosition, npc.avatar))) {
                 val cost = steps * 100 + normalized.distanceTo(stage)
                 if (cost < bestCost) {
                     bestCost = cost
@@ -838,7 +946,11 @@ open class NylocasBotController(
                 queue.add(next to steps + 1)
             }
         }
-        return destination
+        if (bestCost != Int.MAX_VALUE || destination in visited && seesTarget(destination)) return destination
+        // The lane target can still be outside every reachable firing square. Line up as
+        // close to the planned stage as the map permits while it walks toward the room.
+        val nearStage = visited.sortedBy { tile(it).distanceTo(stage) }
+        return nearStage.firstOrNull(::seesTarget) ?: nearStage.first()
     }
 
     private fun tile(coords: CoordGrid): Tile =
@@ -930,3 +1042,11 @@ open class NylocasBotController(
             if (barrage) player.setVarBit(varbits.autocast_spell, barrageId)
         }
 }
+
+// Older external policy snapshots have no animation clock. Their planners use their own
+// first-death estimate. A current policy resolves the observation to its typed Java member.
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun RangerStrategy.Crab.observeSplitAt(tick: Int) = Unit
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun MageStrategy.Crab.observeSplitAt(tick: Int) = Unit

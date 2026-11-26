@@ -188,6 +188,8 @@ import org.rsmod.game.type.varp.VarpType
 import org.rsmod.game.type.varp.VarpTypeList
 import org.rsmod.game.ui.UserInterface
 import org.rsmod.map.CoordGrid
+import org.rsmod.map.square.MapSquareGrid
+import org.rsmod.map.square.MapSquareKey
 import org.rsmod.map.zone.ZoneGrid
 import org.rsmod.map.zone.ZoneKey
 import org.rsmod.plugin.scripts.PluginScript
@@ -669,6 +671,22 @@ constructor(
         val add = conRegistry.add(controller)
         check(add.isSuccess()) { "Could not add controller: result=$add, controller=$controller" }
         return controller
+    }
+
+    /** Restore packed locs so instances built in this scope reproduce their source collision. */
+    public fun copyMapLocs(state: GameTestState, square: MapSquareKey, level: Int) {
+        val base = square.toCoords(level)
+        state.runAdvancedGameTest { source ->
+            for (dx in 0 until MapSquareGrid.LENGTH step ZoneGrid.LENGTH) {
+                for (dz in 0 until MapSquareGrid.LENGTH step ZoneGrid.LENGTH) {
+                    val zone = ZoneKey.from(base.translate(dx, dz))
+                    for (loc in source.readOnly.locRegistry.findAll(zone)) {
+                        val key = LocZoneKey(ZoneGrid.from(loc.coords), loc.layer)
+                        locZoneStorage.mapLocs[zone, key] = loc.entity
+                    }
+                }
+            }
+        }
     }
 
     public fun placeMapLoc(

@@ -24,6 +24,7 @@ constructor(
     private val queues: NpcQueueProcessor,
     private val modes: NpcModeProcessor,
     private val interactions: NpcInteractionProcessor,
+    private val movement: NpcMovementProcessor,
     private val mapClock: MapClock,
     private val exceptionHandler: GameExceptionHandler,
 ) {
@@ -102,7 +103,11 @@ constructor(
     }
 
     private fun Npc.processInteractions() {
-        if (canProcess) {
+        if (deathState?.finishingMovement == true) {
+            // Arrival delays suspend AI and interactions, but this death explicitly
+            // permits the existing route's final step before its animation starts.
+            movement.process(this)
+        } else if (canProcess) {
             interactions.process(this)
         }
     }
