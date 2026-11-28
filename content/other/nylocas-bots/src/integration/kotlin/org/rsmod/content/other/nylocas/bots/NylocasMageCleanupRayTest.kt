@@ -4,13 +4,51 @@ import jakarta.inject.Inject
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.rsmod.api.route.RayCastValidator
+import org.rsmod.api.route.StepFactory
 import org.rsmod.api.testing.GameTestState
 import org.rsmod.content.areas.dungeons.nylocas.NylocasRoom
 import org.rsmod.map.CoordGrid
+import org.rsmod.map.square.MapSquareKey
 
 /** Native-map rays used to check proposed Eye casts against encounter geometry. */
 class NylocasMageCleanupRayTest {
-    class Dependencies @Inject constructor(val rays: RayCastValidator)
+    class Dependencies @Inject constructor(val rays: RayCastValidator, val steps: StepFactory)
+
+    @ParameterizedTest
+    @CsvSource("4248", "4249")
+    fun `east barrier stops a player one tile before the lane`(row: Int, state: GameTestState) =
+        state.runInjectedGameTest(Dependencies::class) { deps ->
+            copyMapLocs(state, MapSquareKey.from(NylocasRoom.arena), level = 0)
+            val room = createRegion(NylocasRoom.template)
+            val inside = room.normal[CoordGrid(3301, row)]
+            val lane = room.normal[CoordGrid(3302, row)]
+            assertEquals(false, deps.steps.validated(inside, lane) == lane)
+        }
+
+    @ParameterizedTest
+    @CsvSource(
+        "3300,4249,3310,4249,true",
+        "3300,4249,3310,4248,true",
+        "3298,4247,3295,4238,false",
+        "3300,4248,3310,4249,true",
+        "3300,4248,3310,4248,true",
+        "3298,4246,3295,4238,false",
+    )
+    fun `wave eleven casting rays on the packed map`(
+        x: Int,
+        y: Int,
+        targetX: Int,
+        targetY: Int,
+        visible: Boolean,
+        state: GameTestState,
+    ) =
+        state.runInjectedGameTest(Dependencies::class) { deps ->
+            copyMapLocs(state, MapSquareKey.from(NylocasRoom.arena), level = 0)
+            val room = createRegion(NylocasRoom.template)
+            val source = room.normal[CoordGrid(x, y)]
+            val target = room.normal[CoordGrid(targetX, targetY)]
+            assertEquals(visible, deps.rays.hasLineOfSight(source, target))
+        }
 
     @ParameterizedTest
     @CsvSource(

@@ -179,8 +179,17 @@ class NylocasBotUtilitiesTest {
                 deps.tick(client)
                 assertEquals(2, bot.vars[varbits.spellbook])
                 utility.confirmedMageAttack("12 west Dinh")
+                utility.confirmedAttack(5)
                 repeat(5) { tick ->
-                    utility.step(13, tick, tick + 5, false)
+                    assertFalse(utility.step(13, tick, 5, false))
+                    deps.tick(client)
+                }
+                assertEquals(2, bot.vars[varbits.spellbook])
+                utility.confirmedAttack(5)
+                utility.confirmedMageAttack("Deferred east big 13")
+                repeat(6) { tick ->
+                    val swapped = utility.step(16, tick, 5, false)
+                    if (tick == 1) assertTrue(swapped)
                     deps.tick(client)
                 }
                 assertEquals(1, bot.vars[varbits.spellbook])
@@ -194,7 +203,7 @@ class NylocasBotUtilitiesTest {
             }
             repeat(12) { tick ->
                 if (bot.vars[death_charge_varbits.cooldown] == 0)
-                    utility.step(25, tick, tick + 5, false)
+                    utility.step(25, tick, 5, false)
                 deps.tick(client)
             }
             assertEquals(1, bot.vars[death_charge_varbits.active])

@@ -13,6 +13,7 @@ import net.rsprot.protocol.game.outgoing.zone.header.UpdateZonePartialEnclosed
 import net.rsprot.protocol.game.outgoing.zone.payload.MapProjAnimV2
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.localscape.nylocas.mage.MageStrategy
 import org.rsmod.api.combat.commons.PlayerAttackTarget
 import org.rsmod.api.combat.scripts.misc.DinhsBulwarkScript
 import org.rsmod.api.combat.weapon.scripts.WeaponAttackStylesScript
@@ -172,7 +173,7 @@ class NylocasBotEntryUtilitiesTest {
             deps.core.raid.createLobby(player, room)
             player.inv[0] = InvObj(objs.coins, 123)
             val manta = objTypes.values.first { it.internalName == "mantaray" }
-            if (role == "range") {
+            if (role != "spectate") {
                 for (slot in 1 until player.inv.size) player.inv[slot] = InvObj(manta)
             }
             val humanInventory = player.inv.objs.toList()
@@ -182,6 +183,8 @@ class NylocasBotEntryUtilitiesTest {
             assertEquals(if (role == "spectate") 2 else 1, bots.size)
             val bot = bots.first()
             val openingBows = if (role == "mage") null else observeOpeningBows(deps, bot)
+            val openingMage = bots.firstOrNull { it.username.startsWith("nylo_mage_") }
+            val crossedAfterShadow = openingMage?.let { observeMageCrossing(deps, it) }
             val summoned = mutableMapOf<Npc, CoordGrid>()
             eventBus.subscribeUnbound(GameLifecycle.LateCycle::class.java) {
                 for (npc in deps.core.npcs) {
@@ -279,6 +282,7 @@ class NylocasBotEntryUtilitiesTest {
                 assertEquals(2, openingBows.size)
                 assertEquals(5, openingBows.last() - openingBows.first())
             }
+            if (crossedAfterShadow != null) assertTrue(crossedAfterShadow())
             val expectedThralls =
                 when (role) {
                     "range" -> setOf("arceuus_thrall_skeleton_greater")
@@ -291,10 +295,21 @@ class NylocasBotEntryUtilitiesTest {
             }
             if (role == "mage") {
                 assertTrue(thrallImpacts > 0) { "The ghost never hit an opening target" }
-                // The live opening can roll zero on all six early thrall hits.
+                // Observe the original summon's lifetime. An opening can use up its
+                // early attacks on overkill, zero rolls or a different combat style.
                 var elapsed = 60
-                while (hits == 0 && elapsed++ < 120) deps.tick()
-                assertTrue(hits > 0) { "The ghost never dealt positive damage" }
+                val summonLifetime = 2 * bot.stat(stats.magic)
+                while (hits == 0 && elapsed++ < summonLifetime && deps.service.companions(player).isNotEmpty()) {
+                    if (player.stat(stats.hitpoints) < 65) {
+                        val food = player.inv.indices.firstOrNull { player.inv[it]?.id == manta.id }
+                        if (food != null) player.opHeld(food)
+                    }
+                    deps.tick()
+                }
+                assertTrue(hits > 0) {
+                    "The ghost dealt no damage in $thrallImpacts impacts by tick $elapsed " +
+                        "(wave ${bot.vars[tob_varbits.progress_value]}, human HP ${player.stat(stats.hitpoints)})"
+                }
             }
             if (role == "range") {
                 var elapsed = 60
@@ -341,6 +356,25 @@ class NylocasBotEntryUtilitiesTest {
                 assertEquals(listOf(southChin.targets), southChin.impacts.values.toList())
             }
         }
+
+    private fun GameTestScope.observeMageCrossing(deps: Dependencies, mage: Player): () -> Boolean {
+        var castCycle = -1
+        var steppedWest = false
+        eventBus.subscribeUnbound(PlayerAttackTarget::class.java) {
+            if (player === mage && mage.vars[tob_varbits.progress_value] == 1 && castCycle == -1) {
+                assertEquals(MageStrategy.Weapon.SHADOW.itemId, mage.righthand?.id)
+                assertTrue(deps.core.regions.normalizeCoords(target.coords).z < 4242)
+                castCycle = deps.core.clock.cycle
+            }
+        }
+        eventBus.subscribeUnbound(GameLifecycle.LateCycle::class.java) {
+            // LateCycle runs after the clock advances past the movement and attack phases.
+            val processedCycle = deps.core.clock.cycle - 1
+            if (castCycle >= 0 && processedCycle == castCycle + 1)
+                steppedWest = mage.coords.x < mage.previousCoords.x
+        }
+        return { steppedWest }
+    }
 
     private fun GameTestScope.observeOpeningBows(deps: Dependencies, ranger: Player): List<Int> {
         val shots = mutableListOf<Int>()

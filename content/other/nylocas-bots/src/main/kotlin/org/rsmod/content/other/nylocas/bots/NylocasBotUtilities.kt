@@ -35,13 +35,28 @@ class NylocasBotUtilities(
     private var sawDeathCharge = false
     private var after22Dinh = false
     private var lastAttackCooldown = 0
+    private var lastAttackCycle = Int.MIN_VALUE
     private var pendingWest12 = false
     private var completedWest12 = false
+    private var west12Cycle = Int.MIN_VALUE
     private val trace = java.lang.Boolean.getBoolean("nylo.trace")
 
     fun confirmedAttack(cooldown: Int) {
         lastAttackCooldown = cooldown
+        lastAttackCycle = clock.cycle
     }
+
+    /** The three-tick spell stall fits before the next attack after a confirmed five-tick swing. */
+    fun canPrepareBarrage(readyAt: Int, tick: Int): Boolean =
+        role == 1 && prepared && !pendingWest12 && lastAttackCooldown == 5 &&
+            clock.cycle - lastAttackCycle == 1 && readyAt - tick == 4 &&
+            pendingBook == -1 && clock.cycle >= nextClick && book() == 2 &&
+            player.hitpoints >= 40 && !deathChargeReady()
+
+    fun canChargeAfterWestTwelve(readyAt: Int, tick: Int): Boolean =
+        role == 1 && prepared && completedWest12 && lastAttackCycle == west12Cycle &&
+            clock.cycle - west12Cycle == 1 && readyAt - tick == 4 && pendingBook == -1 &&
+            clock.cycle >= nextClick && book() == 2 && player.hitpoints >= 40 && deathChargeReady()
 
     /** Actual server attack feedback, rather than a requested or predicted special. */
     fun confirmedMageAttack(rule: String?) {
@@ -49,6 +64,7 @@ class NylocasBotUtilities(
         if (role == 1 && rule == "12 west Dinh") {
             pendingWest12 = false
             completedWest12 = true
+            west12Cycle = clock.cycle
         }
         if (extraDinh25Enabled && role == 1 && rule == "22 south Dinh") after22Dinh = true
     }
@@ -95,6 +111,8 @@ class NylocasBotUtilities(
         readyAt: Int,
         wantsBarrage: Boolean,
         ordinaryIdle: Boolean = false,
+        prepareOptionalBarrage: Boolean = false,
+        chargeAfterWestTwelve: Boolean = false,
     ): Boolean {
         if (trace)
             println(
@@ -127,6 +145,11 @@ class NylocasBotUtilities(
         // spawns between them. Its travel/cooldown must remain available.
         if (role == 1 && pendingWest12 && wave <= 13) return false
 
+        if (chargeAfterWestTwelve && wave in 12..14 && canChargeAfterWestTwelve(readyAt, tick)) return swap(3)
+
+        if (prepareOptionalBarrage && wave in 24..31 && canPrepareBarrage(readyAt, tick))
+            return swap(1)
+
         // A barrage must use the book obtained by the normal Lunar spell, never a varbit rewrite.
         if (wantsBarrage && book() != 1) {
             if (book() == 2) swap(1)
@@ -140,17 +163,22 @@ class NylocasBotUtilities(
             return false // Death Charge preserves normal attack cooldown and interaction.
         }
         if (book() != 2 || player.hitpoints < 40) return false
+        // Food can extend the native action delay. Only time left on the confirmed
+        // weapon cooldown can pay for an optional spellbook swap.
+        val attackTicksLeft =
+            if (lastAttackCooldown == 5) minOf(readyAt - tick, lastAttackCycle + 5 - clock.cycle)
+            else 0
 
-        // Keep Ancients ready after the wave-12 Dinh / wave-13 scythe.
-        // A late optional Death Charge must not consume the last five-tick
-        // window and force a swap over an Eye attack when wave 21 is due.
+        // The west-12 Dinh needs its running ticks to reach West14 or South13.
+        // The next five-tick swing can prepare Ancients for the west-21 barrage.
+        if (role == 1 && lastAttackCycle == west12Cycle && wave in 12..16) return false
         if (
             role == 1 &&
                 prepared &&
                 wave in 12..19 &&
                 (completedWest12 || wave >= 14) &&
                 lastAttackCooldown == 5 &&
-                readyAt - tick >= 3
+                attackTicksLeft == 4
         )
             return swap(1)
 
@@ -160,11 +188,16 @@ class NylocasBotUtilities(
         // intervals remain untouched; conservative phase exclusions can be refined separately.
         val canSwap =
             lastAttackCooldown == 5 &&
-                readyAt - tick >= 3 &&
+                attackTicksLeft >= 3 &&
+                // A five-tick mage attack leaves room for its first running step
+                // before the normal three-tick swap. Urgent requested barrages
+                // have their own earlier branch above this optional preparation.
+                !(role == 1 && attackTicksLeft > 3) &&
                 !(role == 1 &&
                     (wave in setOf(10, 11, 12, 20, 21, 28, 29, 30, 31) ||
                         wave == 22 && !after22Dinh)) &&
-                !(role == 0 && wave in setOf(10, 20, 21, 23, 24, 28, 29, 30, 31))
+                // Travel after the south-7 bow sets up the east-6 claw.
+                !(role == 0 && wave in setOf(7, 8, 10, 20, 21, 23, 24, 28, 29, 30, 31))
         if (!canSwap) return false
         // Recorded extra-spec rooms pre-stage Arceuus after the confirmed 22 special,
         // while Death Charge is still cooling down. Casting still waits for its native gate.
@@ -195,9 +228,9 @@ class NylocasBotUtilities(
 
     private fun swap(destination: Int): Boolean {
         if (book() != 2) return false
-        // Clear our own continuously replaced approach before the native stall. This prevents
-        // an old target from autoattacking without a current policy decision when the stall ends.
-        player.clearInteractionRoute()
+        // A previous ground click resumes when the native spell stall ends. Clear an old
+        // NPC interaction so it cannot produce an unplanned attack on that first free tick.
+        if (player.interaction != null) player.clearInteractionRoute()
         with(inputs) {
             player.ifButton(
                 spellbook_swap_components.cast,

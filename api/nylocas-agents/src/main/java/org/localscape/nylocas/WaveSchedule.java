@@ -18,6 +18,12 @@ public final class WaveSchedule
 
 	public static int delayAfter(int wave) { return DELAYS[wave]; }
 
+	/** A split born after wave 29 arrived stays eligible, even while the counter still reads 29. */
+	public static boolean freshForCleanup(int wave29Spawn, int birthWave, int born)
+	{
+		return wave29Spawn >= 0 ? born > wave29Spawn : birthWave > 29;
+	}
+
 	static int nextCheck(int wave, int spawn, int now)
 	{
 		if (wave >= 31 || spawn < 0) return Integer.MAX_VALUE;

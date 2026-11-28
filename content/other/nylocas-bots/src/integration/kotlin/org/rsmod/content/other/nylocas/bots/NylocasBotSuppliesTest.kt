@@ -44,6 +44,35 @@ class NylocasBotSuppliesTest {
         val cycle: GameCycle,
     )
 
+    @Test
+    fun GameTestState.`ranger switches complete melee and void sets with finite utility supplies`() =
+        runInjectedGameTest(Dependencies::class, Modules, HeldOpScript::class) { deps ->
+            val room = createRegion(NylocasRoom.template)
+            val client = NylocasBotClient(deps.handlers)
+            val ranger = registerPlayer(coords = room.normal[CoordGrid(3295, 4248)], client = client)
+            prepare(ranger)
+            val boss = spawnNpc(room.normal[CoordGrid(3296, 4248)], npcTypes[nylocas_npcs.boss_melee])
+            val controller = NylocasBotController(client, deps.core, ranger, player, room, setOf(0), utilitiesEnabled = true)
+            val shared = setOf(31097, objs.lightbearer.id, objs.dragon_arrow.id)
+            val void = shared + setOf(11664, 28955, 19547, 13072, 13073, 8842)
+            val melee = shared + setOf(26382, 21295, 24780, 30753, 30756, 22981)
+            fun worn() = ranger.worn.filterNotNull().map { it.id }.toSet()
+
+            assertEquals(void + 20997, worn())
+            assertEquals(28, ranger.inv.occupiedSpace())
+            controller.step(0)
+            assertEquals(melee + 29084, worn())
+            boss.transmog(npcTypes[nylocas_npcs.boss_magic], Int.MAX_VALUE)
+            controller.step(1)
+            assertEquals(void + 31113, worn())
+            boss.transmog(npcTypes[nylocas_npcs.boss_ranged], Int.MAX_VALUE)
+            controller.step(2)
+            assertEquals(void + 20997, worn())
+            assertEquals(1, ranger.inv.count { it?.id == 13652 })
+            assertEquals(5, ranger.inv.count { it?.id == 391 })
+            assertEquals(4, ranger.inv.count { it?.id == 2434 })
+        }
+
     @ParameterizedTest
     @ValueSource(ints = [0, 1])
     fun `controller consumes finite food with native healing cooldown and attack delay`(
@@ -107,10 +136,11 @@ class NylocasBotSuppliesTest {
 
     @ParameterizedTest
     @CsvSource(
+        "58,0,3,true", "58,4,3,false", "55,0,4,true", "59,5,4,false",
         "65,0,5,true", "65,10,5,true", "65,11,5,false",
         "59,4,5,true", "59,5,5,false", "55,0,5,true", "54,0,5,false", "65,0,6,false",
     )
-    fun `South30 food deferral protects only the first green at safe HP`(
+    fun `South30 food deferral protects the west to south route with sufficient HP`(
         hitpoints: Int,
         incomingDamage: Int,
         tick: Int,
@@ -125,7 +155,8 @@ class NylocasBotSuppliesTest {
         val region = createRegion(NylocasRoom.template)
         player.telejump(region.normal[CoordGrid(3295, 4254)])
         val client = NylocasBotClient(deps.handlers)
-        val ranger = registerPlayer(coords = region.normal[CoordGrid(3295, 4244)], client = client)
+        val setup = if (tick < 5) CoordGrid(3291, 4248) else CoordGrid(3295, 4244)
+        val ranger = registerPlayer(coords = region.normal[setup], client = client)
         prepare(ranger)
         ranger.setVarBit(tob_varbits.progress_value, 30)
         deps.tick()
@@ -135,6 +166,9 @@ class NylocasBotSuppliesTest {
             baseHitpointsLvl = 8
             this.hitpoints = 8
         }
+        val west = if (tick == 3) spawnNpc(
+            region.normal[CoordGrid(3281, 4248)], npcTypes[nylocas_npcs.big_ranged],
+        ) else null
         val foodRequests = mutableListOf<Int>()
         val chinRequests = mutableListOf<Npc>()
         val inputs = object : NylocasBotInputs by client {
@@ -148,19 +182,21 @@ class NylocasBotSuppliesTest {
         }
         val controller = NylocasBotController(inputs, deps.core, ranger, player, region, setOf(0))
         controller.step(0)
+        west?.telejump(region.normal[CoordGrid(3284, 4248)])
+        ranger.telejump(region.normal[setup])
         original.telejump(region.normal[CoordGrid(3296, 4233 + tick)])
-        original.transmog(npcTypes[nylocas_npcs.small_ranged], Int.MAX_VALUE)
+        if (tick >= 5) original.transmog(npcTypes[nylocas_npcs.small_ranged], Int.MAX_VALUE)
         ranger.setCurrentLevel(stats.hitpoints, hitpoints)
         ranger.actionDelay = deps.core.clock.cycle
         if (incomingDamage > 0) {
-            val hit = ranger.queueHit(delay = 1, type = HitType.Typeless, damage = incomingDamage)
+            val hit = ranger.queueHit(delay = maxOf(1, 6 - tick), type = HitType.Typeless, damage = incomingDamage)
             assertEquals(incomingDamage, hit.damage)
         }
         controller.step(tick)
         assertEquals(if (defer) 0 else 1, foodRequests.size)
         if (tick == 5) assertEquals(listOf(original), chinRequests)
         if (defer) {
-            controller.step(tick + 1)
+            controller.step(6)
             assertEquals(1, foodRequests.size)
         }
         assertEquals(hitpoints, ranger.hitpoints)

@@ -17,8 +17,8 @@ final class RoomProjection
 		final int key, born, wave, lane;
 		final char slot;
 		final boolean big;
-		int x, y, style, hp, pending, removeAt = Integer.MAX_VALUE;
-		int[] incoming;
+		int x, y, style, hp, pending, killedAt = -1, removeAt = Integer.MAX_VALUE;
+		int[] incoming, lastPositiveSplat;
 		boolean removed, ownNull, partnerNull, unknownFlight, blocked;
 
 		Crab(int key, int born, int wave, int lane, char slot, boolean big, int x, int y, int style)
@@ -96,6 +96,7 @@ final class RoomProjection
 	private final boolean[] used;
 	private final int[] spawns;
 	private int nextWave, tick, specialEnergy;
+	private int partnerApproach;
 
 	RoomProjection(RoomPlanner<?> room, int scenario)
 	{
@@ -115,8 +116,18 @@ final class RoomProjection
 			if (observed.incoming != null)
 			{
 				for (int delay = 1; delay < observed.incoming.length && delay <= RoomPlanner.HORIZON; delay++)
-					if (observed.incoming[delay] > 0)
-						flights.add(new Impact(tick + delay, c, observed.incoming[delay]));
+				{
+					int total = observed.incoming[delay];
+					if (total <= 0) continue;
+					int last = observed.lastPositiveSplat != null && delay < observed.lastPositiveSplat.length
+						? observed.lastPositiveSplat[delay] : 0;
+					if (last > 0 && last < total)
+					{
+						flights.add(new Impact(tick + delay, c, total - last));
+						total = last;
+					}
+					flights.add(new Impact(tick + delay, c, total));
+				}
 			}
 			else if (c.pending > 0)
 				// Observations from older adapters can contain only the rolled total.
@@ -126,13 +137,24 @@ final class RoomProjection
 
 	Outcome run(Choice<?> first)
 	{
+		return run(first, -1);
+	}
+
+	Outcome run(Choice<?> first, int partnerApproach)
+	{
+		this.partnerApproach = partnerApproach;
 		Crab root = null;
-		if (first != null)
+		Reservation staged = first == null ? null : first.followup;
+		if (first != null && first.strike != null)
 			for (Crab c : crabs) if (c.key == first.key) { root = c; break; }
 		for (int step = 0; step < RoomPlanner.HORIZON; step++)
 		{
 			self.clear();
-			if (root != null && !root.removed && root.hp > root.pending && tick <= first.at)
+			if (first != null && first.strike == null && tick < first.at)
+			{
+				self.aim(first.position.getX(), first.position.getY());
+			}
+			else if (root != null && !root.removed && root.hp > root.pending && tick <= first.at)
 			{
 				self.aim(first.position.getX(), first.position.getY());
 				if (tick == first.at && root.style == first.strike.style)
@@ -140,16 +162,41 @@ final class RoomProjection
 					self.target = root; self.strike = first.strike; self.special = first.special;
 				}
 			}
-			else select(self);
+			else if (staged == null || tick > Math.max(first.at, room.ready) + 2 || !aimAtSpawn(staged))
+			{
+				staged = null;
+				select(self);
+			}
 			// Each actor chooses from the same pre-launch snapshot, including real flights.
 			// The partner's continuation is an estimate of their role, never their live policy.
 			if (partner != null) { partner.clear(); select(partner); }
+			int launches = self.launches;
 			execute(self);
+			if (launches != self.launches) staged = null;
 			if (partner != null) execute(partner);
 			tick++;
 			advance();
 		}
 		return outcome;
+	}
+
+	private boolean aimAtSpawn(Reservation opening)
+	{
+		if (spawns[opening.wave] < 0) return false;
+		int reserved = nextReservation();
+		if (reserved >= 0 && due(room.reservations.get(reserved)) <= tick) return false;
+		for (Crab c : crabs)
+		{
+			if (c.born != spawns[opening.wave] || !matches(opening, c) || !canTarget(self, c)) continue;
+			Tile firing = AttackTiming.attackTile(opening.stage, new Tile(c.x, c.y, opening.stage.getPlane()),
+				c.big, opening.strike.range);
+			self.aim(firing.getX(), firing.getY());
+			self.target = c;
+			self.strike = opening.strike;
+			self.special = opening.strike == Strike.DINH;
+			return true;
+		}
+		return false;
 	}
 
 	private void advance()
@@ -178,7 +225,13 @@ final class RoomProjection
 			c.pending -= hit.damage;
 			c.hp -= damage;
 			outcome.damage += damage;
-			if (damage > 0 && c.hp == 0) c.removeAt = tick + (c.big ? (c.inLane() ? 7 : 6) : 2);
+			if (damage > 0 && c.hp == 0)
+			{
+				c.killedAt = tick;
+				c.removeAt = tick + (c.big ? (c.inLane() ? 7 : 6) : 2);
+			}
+			else if (hit.damage > 0 && c.killedAt == tick)
+				c.removeAt = tick + (c.big ? (c.inLane() ? 6 : 5) : 1);
 			flights.remove(i);
 		}
 		for (int i = 0, originals = crabs.size(); i < originals; i++)
@@ -282,6 +335,7 @@ final class RoomProjection
 			double value = (rescue ? 14 : 0) + (c.big ? 9 : 0) + (ownStyle ? 5 : 0)
 				+ 3.0 * (1.0 - (c.hp - c.pending) / (c.big ? 16.0 : 8.0))
 				- (tick - c.born) * 0.12 - (at - tick) * 2.5 - distance * 0.16;
+			if (actor == partner && c.key == partnerApproach && tick <= room.now + 2) value += 18;
 			if (value > best || value == best && c.key < actor.target.key)
 			{
 				best = value; actor.target = c; actor.strike = strike; actor.aim(aimX, aimY);
@@ -317,10 +371,9 @@ final class RoomProjection
 		int age = tick - c.born;
 		if (c.wave == 1 && c.lane == 2 && c.style == 0 || c.wave == 3 && c.lane == 0 && c.style == 0) return null;
 		boolean rescue = actor == self ? c.partnerNull : c.ownNull;
-		boolean required = actor.role == Role.MAGE && c.big && (c.wave == 23 && c.lane == 1
-			|| c.wave == 24 || c.wave == 25 && c.lane == 0 || c.wave == 26 && c.lane == 0);
-		if (outcome.wave == 31 && !required && (spawns[29] < 0 ? c.wave <= 29 :
-			c.born <= Math.max(spawns[29], spawns[28] < 0 ? -1 : spawns[28] + 16))) return null;
+		boolean required = actor.role == Role.MAGE && c.big && (c.lane == 1 && (c.wave == 20 || c.wave == 23 || c.wave == 29)
+			|| c.wave == 24 || c.lane == 0 && (c.wave == 25 || c.wave == 26) || c.wave == 30 && c.lane == 2);
+		if (outcome.wave == 31 && !required && !WaveSchedule.freshForCleanup(spawns[29], c.wave, c.born)) return null;
 		if (c.big)
 		{
 			if (c.wave == 27 && c.lane == 0 || c.wave == 26 && c.lane == 1) return null;
@@ -339,7 +392,7 @@ final class RoomProjection
 		if (c.style == 2) return Strike.EYE;
 		if (c.style == 1) return Strike.PIPE;
 		if (actor.role == Role.MAGE) return c.big ? Strike.SCYTHE : Strike.SULPHUR;
-		return rescue || c.big || c.distance(actor.x, actor.y) <= 1 ? Strike.CLAWS : null;
+		return rescue || c.big || c.distance(actor.x, actor.y) <= 1 ? Strike.SULPHUR : null;
 	}
 
 	private int nextReservation()
@@ -402,24 +455,47 @@ final class RoomProjection
 			}
 		int when = tick + strike.flight(distance);
 		launch(actor, c, when, 0);
-		boolean area = strike == Strike.CHIN || strike == Strike.BARRAGE || strike == Strike.SCYTHE
-			|| strike == Strike.DINH && actor.special;
+		if (strike == Strike.SCYTHE)
+		{
+			int dx = c.x - actor.x, dy = c.y - actor.y;
+			if (!c.big && Math.abs(dx) + Math.abs(dy) == 1)
+			{
+				int hits = 1;
+				for (int side : SCYTHE_TILES)
+					for (Crab other : crabs)
+						if (other != c && !other.big && !other.removed && other.hp > 0
+							&& other.x == c.x - side * dy && other.y == c.y + side * dx)
+						{
+							secondary(actor, other, when, hits++);
+							if (hits == 3) return;
+						}
+			}
+			return;
+		}
+		boolean area = strike == Strike.CHIN || strike == Strike.BARRAGE || strike == Strike.DINH && actor.special;
 		if (!area) return;
 		int count = 1;
 		for (Crab other : crabs)
 		{
 			if (other == c || other.removed || other.hp <= 0) continue;
-			boolean nearby = strike == Strike.DINH ? other.distance(actor.x, actor.y) <= 5
-				: strike == Strike.SCYTHE ? other.distance(actor.x, actor.y) == 1 && other.distance(c.x, c.y) <= 1
+			boolean nearby = strike == Strike.DINH ? Math.max(Math.abs(other.x - actor.x), Math.abs(other.y - actor.y)) <= 5
 				: other.distance(c.x, c.y) <= 1;
 			if (!nearby) continue;
-			if (other.style != strike.style)
-			{
-				if (actor == self) other.ownNull = true; else other.partnerNull = true;
-			}
-			else if (!(actor == self ? other.ownNull : other.partnerNull)) launch(actor, other, when, count);
-			if (++count >= (strike == Strike.SCYTHE ? 3 : 9)) break;
+			secondary(actor, other, when, count++);
+			if (count == (strike == Strike.DINH ? 10 : 9)) break;
 		}
+	}
+
+	// Native search visits the primary square, then its left and right, taking two more smalls.
+	private static final int[] SCYTHE_TILES = {0, 1, -1};
+
+	private void secondary(Actor actor, Crab other, int when, int hit)
+	{
+		if (other.style != actor.strike.style)
+		{
+			if (actor == self) other.ownNull = true; else other.partnerNull = true;
+		}
+		else if (!(actor == self ? other.ownNull : other.partnerNull)) launch(actor, other, when, hit);
 	}
 
 	private void launch(Actor actor, Crab target, int when, int victim)
@@ -431,19 +507,28 @@ final class RoomProjection
 		{
 			case EYE: max = mage ? 39 : 32; break;
 			case PIPE: max = mage ? 28 : 34; break;
-			case BOW: max = 47; break;
-			case SHADOW: max = 60; break;
-			case CHIN: case BARRAGE: max = 32; break;
-			case SULPHUR: max = 24; break;
-			case SCYTHE: max = 47; break;
-			case CLAWS: max = actor.special ? 54 : 28; break;
-			default: max = 36;
+			case BOW: max = 86; break;
+			case SHADOW: max = 65; break;
+			case CHIN: max = 28; break;
+			case BARRAGE: max = 39; break;
+			case SULPHUR: max = 21; break;
+			case SCYTHE: max = 46 >> victim; break;
+			case CLAWS: max = actor.special ? 54 : 31; break;
+			default: max = 44;
 		}
 		int salt = (mage ? 729 : 197) + actor.launches * 43 + victim * 11;
-		int damage = roll(max, salt);
-		if (strike == Strike.SULPHUR || strike == Strike.SCYTHE && target.big)
-			damage += roll(strike == Strike.SULPHUR ? max : max / 2, salt + 361);
-		if (damage == 0) return;
+		queueDamage(target, when, roll(max, salt));
+		if (strike == Strike.SULPHUR || strike == Strike.SCYTHE && target.big ||
+			strike == Strike.DINH && actor.special && victim == 0)
+		{
+			int secondMax = strike == Strike.SCYTHE ? max / 2 : strike == Strike.SULPHUR ? max + 1 : max;
+			queueDamage(target, when, roll(secondMax, salt + 361));
+		}
+	}
+
+	private void queueDamage(Crab target, int when, int damage)
+	{
+		// Each splat has its own queue entry. A positive roll after lethal advances removal, even when capped to zero on impact.
 		target.pending += damage;
 		flights.add(new Impact(when, target, damage));
 	}

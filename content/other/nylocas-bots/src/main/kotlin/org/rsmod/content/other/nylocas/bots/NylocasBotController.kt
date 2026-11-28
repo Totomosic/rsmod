@@ -99,6 +99,7 @@ constructor(
         }
         with(bulwark) { specialRepo.register(specialManager) }
         with(claws) { specialRepo.register(specialManager) }
+        with(pipe) { specialRepo.register(specialManager) }
         with(ancients) { spellRepo.register(spellManager) }
     }
 }
@@ -164,6 +165,7 @@ open class NylocasBotController(
     private val mage = MageStrategy()
     private val rangedRoom = RangerStrategy.Room()
     private val magicRoom = MageStrategy.Room()
+    private val nextWeaponAttack = IntArray(2)
     private val rangedCrabs = IdentityHashMap<Npc, RangerStrategy.Crab>()
     private val magicCrabs = IdentityHashMap<Npc, MageStrategy.Crab>()
     private val nextDrink = IntArray(2)
@@ -332,9 +334,25 @@ open class NylocasBotController(
             }
         }
 
-    /** Read already-rolled native hits outside the NPC queue processor. Never roll or edit hits. */
-    private fun queuedHits(npc: Npc): IntArray? {
-        var impacts: IntArray? = null
+    private class QueuedNyloHits {
+        var totals = IntArray(0)
+        var lastPositive: IntArray? = null
+
+        fun add(due: Int, amount: Int) {
+            if (due >= totals.size) totals = totals.copyOf(due + 1)
+            if (totals[due] > 0) {
+                val previous = lastPositive
+                if (previous == null || due >= previous.size)
+                    lastPositive = previous?.copyOf(due + 1) ?: IntArray(due + 1)
+                checkNotNull(lastPositive)[due] = amount
+            }
+            totals[due] += amount
+        }
+    }
+
+    /** Read already-rolled native hits in queue order. A positive splat after lethal shortens removal. */
+    private fun queuedHits(npc: Npc): QueuedNyloHits? {
+        var impacts: QueuedNyloHits? = null
         val queued = npc.queueList.iterator() ?: return null
         try {
             while (queued.hasNext()) {
@@ -345,10 +363,8 @@ open class NylocasBotController(
                 if (source !== rangerPlayer && source !== magePlayer) continue
                 // The last bucket is beyond the planning horizon and retains the full flight total.
                 val due = entry.remainingCycles.coerceIn(1, 32)
-                val buckets = impacts
-                if (buckets == null || due >= buckets.size)
-                    impacts = buckets?.copyOf(due + 1) ?: IntArray(due + 1)
-                checkNotNull(impacts)[due] += hit.damage
+                if (impacts == null) impacts = QueuedNyloHits()
+                impacts.add(due, hit.damage)
             }
         } finally {
             queued.cleanUp()
@@ -403,11 +419,19 @@ open class NylocasBotController(
             // These delays are from actions already processed, including human attacks and food.
             val rangerReady = tick + (rangerPlayer.actionDelay - deps.clock.cycle)
             val mageReady = tick + (magePlayer.actionDelay - deps.clock.cycle)
-            rangedRoom.observePartner(magicRoom.player, mageReady)
-            magicRoom.observePartner(rangedRoom.player, rangerReady)
+            rangedRoom.ready = maxOf(nextWeaponAttack[0], rangerReady)
+            magicRoom.ready = maxOf(nextWeaponAttack[1], mageReady)
+            rangedRoom.observePartner(magicRoom.player, magicRoom.ready)
+            rangedRoom.observePartnerWeapon(magePlayer.worn[3]?.id ?: -1)
+            magicRoom.observePartner(rangedRoom.player, rangedRoom.ready)
             rangedRoom.specialEnergy = rangerPlayer.vars[varps.sa_energy]
             magicRoom.specialEnergy = magePlayer.vars[varps.sa_energy]
             utilities[1]?.observeMageBudget(magicRoom, tick)
+            magicRoom.observeBarrageBook(
+                magePlayer.vars[varbits.spellbook],
+                utilities[1]?.canPrepareBarrage(mageReady, tick) == true,
+            )
+            magicRoom.observeSouthElevenSwap(utilities[1]?.canPrepareBarrage(mageReady, tick) == true)
             rangedRoom.obstructed.clear()
             magicRoom.obstructed.clear()
             magicRoom.dinhObstructed.clear()
@@ -455,27 +479,27 @@ open class NylocasBotController(
                         )
                 }
                 val impacts = if (queuedDamageForecastEnabled) queuedHits(npc) else null
-                val pendingDamage = if (queuedDamageForecastEnabled) impacts?.sum() ?: 0 else -1
+                val pendingDamage = if (queuedDamageForecastEnabled) impacts?.totals?.sum() ?: 0 else -1
                 if (traceEnabled && queuedDamageForecastEnabled)
                     println(
                         "NYLO_FORECAST\t$tick\t${rangedCrabs.getValue(npc).key}\t${npc.hitpoints}\t$pendingDamage"
                     )
-                // The room observes the split one cycle after the native animation delay ends.
-                val splitAt =
-                    if (npc.size == 2 && npc.hitpoints <= 0 && npc.deathState?.animationStarted == true)
+                // The body leaves the observed room one cycle after its death animation delay ends.
+                val removalAt =
+                    if (npc.hitpoints <= 0 && npc.deathState?.animationStarted == true)
                         tick + (npc.delay - deps.clock.cycle).coerceAtLeast(0) + 1
                     else -1
-                if (traceEnabled && splitAt >= 0 && wave in 1..19)
-                    println("NYLO_SPLIT_CLOCK\t$tick\t${rangedCrabs.getValue(npc).key}\t$splitAt")
+                if (traceEnabled && npc.size == 2 && removalAt >= 0 && wave in 1..19)
+                    println("NYLO_SPLIT_CLOCK\t$tick\t${rangedCrabs.getValue(npc).key}\t$removalAt")
                 rangedCrabs.getValue(npc).also {
-                    it.point = point
+                    it.observePosition(point)
                     it.style = RangerStrategy.Style.values()[id % 3]
                     it.nulled = deps.behaviour.isNulled(npc, rangerPlayer)
                     it.partnerNulled = deps.behaviour.isNulled(npc, magePlayer)
                     it.hp = npc.hitpoints
                     it.pendingDamage = pendingDamage
-                    it.observeIncoming(impacts)
-                    if (splitAt >= 0) it.observeSplitAt(splitAt)
+                    it.observeIncoming(impacts?.totals, impacts?.lastPositive)
+                    if (removalAt >= 0) it.observeRemovalAt(removalAt)
                     it.dying = npc.hitpoints <= 0 || queues.death in npc.queueList
                     if (
                         !deps.rays.hasLineOfSight(
@@ -488,14 +512,14 @@ open class NylocasBotController(
                         rangedRoom.obstructed.add(it.key)
                 }
                 magicCrabs.getValue(npc).also {
-                    it.point = point
+                    it.observePosition(point)
                     it.style = MageStrategy.Style.values()[id % 3]
                     it.nulled = deps.behaviour.isNulled(npc, magePlayer)
                     it.partnerNulled = deps.behaviour.isNulled(npc, rangerPlayer)
                     it.hp = npc.hitpoints
                     it.pendingDamage = pendingDamage
-                    it.observeIncoming(impacts)
-                    if (splitAt >= 0) it.observeSplitAt(splitAt)
+                    it.observeIncoming(impacts?.totals, impacts?.lastPositive)
+                    if (removalAt >= 0) it.observeRemovalAt(removalAt)
                     it.fighting = id >= 6
                     it.dying = npc.hitpoints <= 0 || queues.death in npc.queueList
                     if (
@@ -526,12 +550,26 @@ open class NylocasBotController(
             val magicSight = magicCrab != null && magicCrab.key !in magicRoom.obstructed
             val mageCanClick = m?.target != null && magicSight &&
                 withinOneCycle(m.target.distance(magicRoom.player), m.weapon.range)
+            val chargeAfterWestTwelve =
+                m?.prepareChargeAfterTwelve() == true && utilities[1]?.canChargeAfterWestTwelve(mageReady, tick) == true
+            if (m != null && (chargeAfterWestTwelve || m.moveBeforeSouthElevenSwap() && magicRoom.ready > tick &&
+                    utilities[1]?.canPrepareBarrage(mageReady, tick) == true)
+            ) {
+                // Ground is queued first. The finite native SBS script owns the book,
+                // runes and stall; this route can resume on its normal release cycle.
+                magePlayer.clearInteractionRoute()
+                with(inputs) { magePlayer.moveGameClick(coords(m.tile)) }
+                if (traceEnabled) println("NYLO_INPUT\t$tick\t1\t-1\tmove\tfalse\t${m.tile}")
+            }
             val magicUtilityBlocked =
                 utilities[1]?.step(
                     wave,
                     tick,
                     magicRoom.ready,
                     m?.weapon == MageStrategy.Weapon.BARRAGE,
+                    chargeAfterWestTwelve = chargeAfterWestTwelve,
+                    prepareOptionalBarrage =
+                        mageReady > tick && m?.prepareOptionalBarrage() == true,
                     ordinaryIdle =
                         m != null && m.target == null && m.approach == null && m.reason.startsWith("Clear"),
                 ) ?: false
@@ -587,12 +625,18 @@ open class NylocasBotController(
                 if (queueWaveInput(
                     rangerPlayer, 0, rn, rangedCrab?.key, r.weapon.range, r.tile, r.special,
                     click = ready[0] && canClick, inSight = inSight,
+                    lead = r.approach?.takeIf { r.rule == null && r.weapon.range == 1 && !ready[0] }
+                        ?.positionAt(tick, rangedRoom.ready + 1),
+                    cooldown = rangedRoom.ready - tick,
                 )) rangedPending = r
             }
             if (m != null && !magicUtilityBlocked) {
                 if (queueWaveInput(
                     magePlayer, 1, mn, magicCrab?.key, m.weapon.range, m.tile, m.special,
                     click = ready[1] && mageCanClick, inSight = magicSight,
+                    lead = m.approach?.takeIf { m.rule == null && m.weapon.range == 1 && !ready[1] }
+                        ?.positionAt(tick, magicRoom.ready + 1),
+                    cooldown = magicRoom.ready - tick,
                 )) magicPending = m
             }
             val rangerDelay = rangerPlayer.actionDelay - deps.clock.cycle
@@ -681,8 +725,8 @@ open class NylocasBotController(
                         "NYLO_ENGINE\t$tick\t$rangerDelay,$mageDelay\t${rn?.hitpoints},${mn?.hitpoints}\t${tile(rangerPlayer.coords)},${tile(magePlayer.coords)}"
                     )
                 }
-                if (r != null && attackedThisTick[0]) rangedRoom.ready = tick + r.weapon.cooldown
-                if (m != null && attackedThisTick[1]) magicRoom.ready = tick + m.weapon.cooldown
+                if (r != null && attackedThisTick[0]) nextWeaponAttack[0] = tick + r.weapon.cooldown
+                if (m != null && attackedThisTick[1]) nextWeaponAttack[1] = tick + m.weapon.cooldown
                 val livingAfter =
                     deps.npcs.any {
                         it.visType.id in 8342..8353 &&
@@ -700,22 +744,32 @@ open class NylocasBotController(
         ready: Boolean,
     ): Boolean {
         val player = rangerPlayer
-        val target = decision.target ?: return false
-        if (
-            !ready || player.actionDelay > deps.clock.cycle || player.hitpoints !in 55..65 ||
-                player.prayerLvl <= 0 || decision.rule != "South chin flicker 30" ||
-            decision.weapon != RangerStrategy.Weapon.CHIN || tick != target.born + 5 ||
-                target.key in room.obstructed || !withinOneCycle(target.distance(room.player), decision.weapon.range)
-        ) {
-            return false
+        val birth = room.spawns[30]
+        if (birth < 0 || player.hitpoints !in 55..65 || player.prayerLvl <= 0) return false
+        val age = tick - birth
+        val target = decision.target
+        val legalClick = ready && player.actionDelay <= deps.clock.cycle && target != null &&
+            target.key !in room.obstructed && withinOneCycle(target.distance(room.player), decision.weapon.range)
+        val onRoute = when (age) {
+            // A manta after a late west-29 pipe adds its delay to that shot and can cover both flickers.
+            in 0..2 -> room.ready <= birth + 3 &&
+                room.player.distanceTo(RangerStrategy.tile(3291, 4248)) <= 2 * (3 - age) &&
+                (!ready || target == null || tick + decision.weapon.cooldown <= birth + 3)
+            3 -> legalClick && decision.rule == "West big 30" && decision.weapon == RangerStrategy.Weapon.PIPE
+            4 -> room.player.distanceTo(RangerStrategy.tile(3293, 4249)) <= 2 && room.ready <= birth + 5
+            5 -> legalClick && decision.rule == "South chin flicker 30" && decision.weapon == RangerStrategy.Weapon.CHIN
+            else -> false
         }
+        if (!onRoute || room.crabs.none { it.born == birth && it.lane == RangerStrategy.Lane.SOUTH &&
+                !it.big && !it.nulled && !it.dying && it.hp > 0 && it.pendingDamage < it.hp
+            }) return false
         // Keep a health margin after already-rolled damage due before the next chance to eat.
         val iterator = player.queueList.iterator() ?: return true
         var immediateDamage = 0
         try {
             while (iterator.hasNext()) {
                 val queued = iterator.next()
-                if (queued.remainingCycles <= 1) immediateDamage += (queued.args as? Hit)?.damage ?: 0
+                if (queued.remainingCycles <= 6 - age) immediateDamage += (queued.args as? Hit)?.damage ?: 0
             }
         } finally {
             iterator.cleanUp()
@@ -839,7 +893,7 @@ open class NylocasBotController(
         /** Native IDs are melee=8355, magic=8356, ranged=8357; 8354 is unattackable spawning. */
         fun bossWeapon(role: Int, nativeId: Int): BossWeapon? =
             when (nativeId) {
-                8355 -> if (role == 0) BossWeapon(13652, 0, 1, 4) else BossWeapon(22325, 0, 1, 5)
+                8355 -> if (role == 0) BossWeapon(29084, 0, 1, 4) else BossWeapon(22325, 0, 1, 5)
                 8356 -> BossWeapon(31113, 2, 3, 3)
                 8357 -> if (role == 0) BossWeapon(20997, 1, 1, 5) else BossWeapon(12926, 1, 1, 2)
                 else -> null
@@ -859,6 +913,8 @@ open class NylocasBotController(
         special: Boolean,
         click: Boolean,
         inSight: Boolean,
+        lead: Tile?,
+        cooldown: Int,
     ): Boolean = with(inputs) {
         if (npc != null && click) {
             player.setVarp(varps.sa_attack, if (special) 1 else 0)
@@ -866,16 +922,20 @@ open class NylocasBotController(
             if (traceEnabled) println("NYLO_INPUT\t$tick\t$role\t$key\tattack\t$inSight\t${tile(npc.coords)}")
             return@with true
         }
-        val destination = if (npc == null) coords(stage) else approach(player, npc, range, stage)
+        val destination = if (npc == null) coords(stage) else approach(player, npc, range, stage, lead, cooldown)
         player.moveGameClick(destination)
         if (traceEnabled)
             println("NYLO_INPUT\t$tick\t$role\t${key ?: -1}\tmove\t$inSight\t${tile(destination)}")
         false
     }
 
-    private fun approach(player: Player, npc: Npc, range: Int, stage: Tile): CoordGrid {
+    private fun approach(player: Player, npc: Npc, range: Int, stage: Tile, lead: Tile?, cooldown: Int): CoordGrid {
         val start = player.coords
         val target = tile(npc.coords)
+        val intercept = lead?.takeIf { it != target }
+        val leadSteps = if (intercept == null) 0 else 2 * cooldown.coerceIn(0, 3)
+        var interceptTile: CoordGrid? = null
+        var interceptCost = Int.MAX_VALUE
         fun seesTarget(point: CoordGrid) =
             deps.rays.hasLineOfSight(point, npc.coords, destWidth = npc.size, destLength = npc.size)
         val meleePosition = if (range == 1) PlayerAvatar() else null
@@ -886,8 +946,19 @@ open class NylocasBotController(
         var bestCost = Int.MAX_VALUE
         while (queue.isNotEmpty()) {
             val (point, steps) = queue.removeFirst()
-            if (steps * 100 > bestCost) break
+            if (steps > leadSteps && steps * 100 > bestCost) break
             val normalized = tile(point)
+            if (intercept != null && steps <= leadSteps) {
+                val dx = maxOf(0, intercept.x - normalized.x, normalized.x - intercept.x - npc.size + 1)
+                val dy = maxOf(0, intercept.y - normalized.y, normalized.y - intercept.y - npc.size + 1)
+                val cost = steps * 100 + normalized.distanceTo(stage)
+                if (dx + dy == 1 && cost < interceptCost &&
+                    deps.rays.hasLineOfSight(point, coords(intercept), destWidth = npc.size, destLength = npc.size)
+                ) {
+                    interceptTile = point
+                    interceptCost = cost
+                }
+            }
             val distance =
                 maxOf(
                     target.x - normalized.x,
@@ -914,6 +985,7 @@ open class NylocasBotController(
                 queue.add(next to steps + 1)
             }
         }
+        if (interceptTile != null) return interceptTile
         if (bestCost != Int.MAX_VALUE || destination in visited && seesTarget(destination)) return destination
         // The lane target can still be outside every reachable firing square. Line up as
         // close to the planned stage as the map permits while it walks toward the room.
@@ -928,7 +1000,7 @@ open class NylocasBotController(
 
     private fun armor(role: Int, style: Int): IntArray =
         when {
-            role == 0 ->
+            role == 0 && style != 0 ->
                 intArrayOf(11664, 28955, 19547, 13072, 13073, 8842, 31097, objs.lightbearer.id)
             style != 2 ->
                 intArrayOf(26382, 21295, 24780, 30753, 30756, 22981, 31097, objs.lightbearer.id)
@@ -943,7 +1015,8 @@ open class NylocasBotController(
         val weapons =
             if (role == 0) RangerStrategy.Weapon.values().map { it.itemId }
             else MageStrategy.Weapon.values().map { it.itemId }
-        val equipment = (armor(role, 1).toList() + armor(role, 2).toList() + weapons).distinct()
+        val armorSets = (0..2).flatMap { style -> armor(role, style).asList() }
+        val equipment = (armorSets + weapons).distinct()
         var slot = 0
         for (id in equipment) {
             player.inv[slot++] =
@@ -1011,6 +1084,23 @@ open class NylocasBotController(
         }
 }
 
+// Archived policies only consume the current coordinate.
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
+private fun RangerStrategy.Crab.observePosition(position: Tile) {
+    point = position
+}
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
+private fun MageStrategy.Crab.observePosition(position: Tile) {
+    point = position
+}
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun RangerStrategy.Crab.positionAt(now: Int, at: Int): Tile = point
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun MageStrategy.Crab.positionAt(now: Int, at: Int): Tile = point
+
 // Older external policy snapshots have no animation clock. Their planners use their own
 // first-death estimate. A current policy resolves the observation to its typed Java member.
 @Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
@@ -1018,6 +1108,16 @@ private fun RangerStrategy.Crab.observeSplitAt(tick: Int) = Unit
 
 @Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
 private fun MageStrategy.Crab.observeSplitAt(tick: Int) = Unit
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
+private fun RangerStrategy.Crab.observeRemovalAt(tick: Int) {
+    if (big) observeSplitAt(tick)
+}
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
+private fun MageStrategy.Crab.observeRemovalAt(tick: Int) {
+    if (big) observeSplitAt(tick)
+}
 
 @Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
 private fun RangerStrategy.Crab.observeIncoming(hits: IntArray?) = Unit
@@ -1034,3 +1134,30 @@ private fun RangerStrategy.Room.observePartner(position: Tile, ready: Int) = Uni
 private fun MageStrategy.Room.observePartner(position: Tile, ready: Int) {
     rangerPosition = position
 }
+
+// Archived policies have no optional ordinary spell or preparation request.
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun MageStrategy.Room.observeBarrageBook(book: Int, canPrepare: Boolean) = Unit
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
+private fun MageStrategy.Decision.prepareOptionalBarrage(): Boolean = false
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun RangerStrategy.Room.observePartnerWeapon(itemId: Int) = Unit
+
+// Typed archive fallbacks: an old policy cannot request this preparation.
+@Suppress("UNUSED_PARAMETER", "EXTENSION_SHADOWED_BY_MEMBER")
+private fun MageStrategy.Room.observeSouthElevenSwap(canPrepare: Boolean) = Unit
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
+private fun MageStrategy.Decision.moveBeforeSouthElevenSwap(): Boolean = false
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
+private fun MageStrategy.Decision.prepareChargeAfterTwelve(): Boolean = false
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun RangerStrategy.Crab.observeIncoming(totals: IntArray?, lastPositive: IntArray?) =
+    observeIncoming(totals)
+
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun MageStrategy.Crab.observeIncoming(totals: IntArray?, lastPositive: IntArray?) =
+    observeIncoming(totals)
