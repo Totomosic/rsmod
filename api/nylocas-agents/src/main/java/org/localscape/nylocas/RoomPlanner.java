@@ -79,6 +79,8 @@ public final class RoomPlanner<T>
 		}
 	}
 
+	boolean rangerStrategyTwo;
+	int rangerTomeCharges;
 	final Role role;
 	final int now, wave, ready, specialEnergy, partnerReady;
 	final int[] spawns;
@@ -99,6 +101,8 @@ public final class RoomPlanner<T>
 	{
 		RoomPlanner<T> planner = new RoomPlanner<>(Role.RANGER, tick, room.wave, room.spawns,
 			room.player, room.ready, room.specialEnergy, room.magePosition, room.previousMagePosition, room.mageReady);
+		planner.rangerStrategyTwo = room.strategyTwo();
+		planner.rangerTomeCharges = room.tomeCharges();
 		for (RangerStrategy.Crab c : room.crabs)
 			planner.observe(c.key, c.born, c.wave, c.lane.ordinal(), c.slot, c.big, c.point, c.style.ordinal(),
 				c.hp, c.dying, Math.max(c.removalAt, c.splitAt), c.pendingDamage, c.incomingHits, c.lastPositiveSplat, c.nulled, c.partnerNulled,
@@ -110,6 +114,7 @@ public final class RoomPlanner<T>
 	{
 		RoomPlanner<T> planner = new RoomPlanner<>(Role.MAGE, tick, room.wave, room.spawns,
 			room.player, room.ready, room.specialEnergy, room.rangerPosition, room.previousRangerPosition, room.partnerReady);
+		planner.rangerStrategyTwo = room.strategyTwo();
 		for (MageStrategy.Crab c : room.crabs)
 			planner.observe(c.key, c.born, c.wave, c.lane.ordinal(), c.slot, c.big, c.point, c.style.ordinal(),
 				c.hp, c.dying, Math.max(c.removalAt, c.splitAt), c.pendingDamage, c.incomingHits, c.lastPositiveSplat, c.nulled, c.partnerNulled,

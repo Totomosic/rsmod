@@ -52,8 +52,8 @@ constructor(
             return
         }
         if (!raid.isStarted(player, region)) {
-            mes("The host must click Start raid before you can pass through this door.")
-            return
+            raid.startFromPassage(player)
+            if (!raid.isStarted(player, region)) return
         }
         telejump(region.normal[NylocasRoom.combatDummy.translateX(-1)])
     }

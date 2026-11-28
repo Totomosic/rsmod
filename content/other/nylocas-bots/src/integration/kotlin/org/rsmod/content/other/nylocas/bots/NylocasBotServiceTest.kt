@@ -9,6 +9,13 @@ import kotlin.reflect.KClass
 import net.rsprot.protocol.api.NetworkService
 import net.rsprot.protocol.common.client.OldSchoolClientType
 import net.rsprot.protocol.game.incoming.misc.user.ClientCheat
+import net.rsprot.protocol.game.outgoing.misc.player.MessageGame
+import org.rsmod.api.game.process.GameLifecycle
+import org.rsmod.api.npc.hit.queueHit
+import org.rsmod.api.npc.hit.modifier.NpcHitModifier
+import org.rsmod.game.hit.HitType
+import org.rsmod.content.areas.dungeons.nylocas.nylocas_npcs
+import org.localscape.nylocas.ranger.RangerStrategy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -74,9 +81,64 @@ class NylocasBotServiceTest {
         val cycle: GameCycle,
     )
 
+
     @Test
-    fun GameTestState.`spectator command reserves two bots and starts without human arena entry`() =
+    fun GameTestState.`bot ranged flights report final per-target damage once before impact`() =
         runInjectedGameTest(
+            Dependencies::class,
+            TestModule,
+            NylocasBotService::class,
+            TheatreRaid::class,
+        ) { deps ->
+            val room = createRegion(BloatExitRoom.template)
+            player.telejump(room.normal[BloatExitRoom.doorstep])
+            deps.raid.createLobby(player, room)
+            val bot = checkNotNull(deps.service.add(player, "range"))
+            val other = registerPlayer(coords = player.coords)
+            val target = spawnNpc(player.coords, npcTypes[nylocas_npcs.small_ranged]) {
+                baseHitpointsLvl = 8
+                hitpoints = 8
+            }
+            val splash = spawnNpc(player.coords.translateX(1), npcTypes[nylocas_npcs.small_ranged]) {
+                baseHitpointsLvl = 8
+                hitpoints = 8
+            }
+            val unchanged = NpcHitModifier { }
+            target.queueHit(bot, 5, HitType.Ranged, 8, NpcHitModifier { damage = 4 })
+            // Equal-valued hits are distinct flights and must both be sent.
+            target.queueHit(bot, 5, HitType.Ranged, 4, unchanged)
+            splash.queueHit(bot, 5, HitType.Ranged, 8, unchanged)
+            target.queueHit(player, 5, HitType.Ranged, 8, unchanged)
+            target.queueHit(other, 5, HitType.Ranged, 8, unchanged)
+            target.queueHit(bot, 5, HitType.Ranged, 0, unchanged)
+            target.queueHit(bot, 5, HitType.Ranged, 8, NpcHitModifier { isThrall = true })
+            target.queueHit(bot, 5, HitType.Magic, 8, unchanged)
+            val client = player.client as CaptureClient
+            client.clearOutgoing()
+            eventBus.publish(GameLifecycle.LateCycle)
+            val messages = client.filterIsInstance<MessageGame>().map { it.message }
+            assertEquals(3, messages.size)
+            assertTrue(messages.all { it.startsWith("localscape:nylohit:") })
+            assertEquals(listOf("4", "4", "8"), messages.map { it.substringAfterLast(':') })
+            assertEquals(8, target.hitpoints)
+            assertEquals(8, splash.hitpoints)
+            client.clearOutgoing()
+            eventBus.publish(GameLifecycle.LateCycle)
+            assertTrue(client.isEmpty)
+            // A later flight adds one notification, rather than resending airborne hits.
+            target.queueHit(bot, 5, HitType.Ranged, 1, unchanged)
+            eventBus.publish(GameLifecycle.LateCycle)
+            assertEquals(1, client.filterIsInstance<MessageGame>().size)
+            assertEquals(8, target.hitpoints)
+        }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["nylobot spectate", "nylobot spectate 1", "nylobot spectate 2"])
+    fun `spectator command equips the selected duo and starts without human arena entry`(
+        command: String,
+        state: GameTestState,
+    ) =
+        state.runInjectedGameTest(
             Dependencies::class,
             TestModule,
             NylocasBotService::class,
@@ -92,7 +154,7 @@ class NylocasBotServiceTest {
             player.inv[0] = InvObj(objs.coins, 123)
             val inventory = player.inv.objs.toList()
             val worn = player.worn.objs.toList()
-            deps.handlers.handle(player, ClientCheat("nylobot spectate"))
+            deps.handlers.handle(player, ClientCheat(command))
             val bots = deps.service.companions(player)
             assertEquals(2, bots.size)
             assertTrue(bots.all { !it.saveAccountOnLogout })
@@ -113,6 +175,16 @@ class NylocasBotServiceTest {
             assertEquals(2, player.vars[tob_varbits.progress_type])
             assertTrue(bots.all { deps.regions.normalizeCoords(it.coords).z <= 4254 })
             assertTrue(bots.all { it.worn.any { obj -> obj != null } })
+            fun equipment(bot: Player) =
+                (bot.inv.objs + bot.worn.objs).mapNotNull { it?.id }.toSet()
+            val rangerKit = equipment(bots.first())
+            val mageKit = equipment(bots.last())
+            val second = command.endsWith(" 2")
+            assertTrue((if (second) 28688 else 12926) in rangerKit)
+            assertTrue((if (second) 34725 else 31113) in rangerKit)
+            assertFalse((if (second) 12926 else 28688) in rangerKit)
+            assertFalse((if (second) 31113 else 34725) in rangerKit)
+            assertTrue(12926 in mageKit && 31113 in mageKit)
             player.opLoc1(barrier)
             repeat(3) { deps.tick() }
             assertTrue(deps.regions.normalizeCoords(player.coords).z >= 4256)
@@ -264,7 +336,7 @@ class NylocasBotServiceTest {
             val room = createRegion(BloatExitRoom.template)
             player.telejump(room.normal[BloatExitRoom.doorstep])
             deps.raid.createLobby(player, room)
-            deps.handlers.handle(player, ClientCheat("nylobot range"))
+            deps.handlers.handle(player, ClientCheat("nylobot range 2"))
             val bot = checkNotNull(deps.service.companion(player))
             assertEquals(player.coords, bot.coords)
             repeat(5) { deps.tick() }
@@ -293,9 +365,11 @@ class NylocasBotServiceTest {
             player.inv[0] = InvObj(objs.coins, 123)
             val humanInventory = player.inv.objs.toList()
             val humanWorn = player.worn.objs.toList()
-            deps.handlers.handle(player, ClientCheat("nylobot wrong"))
-            assertNull(deps.service.companion(player))
-            deps.handlers.handle(player, ClientCheat("nylobot mage"))
+            for (invalid in listOf("nylobot wrong", "nylobot range 0", "nylobot range 3", "nylobot mage x", "nylobot spectate 2 extra")) {
+                deps.handlers.handle(player, ClientCheat(invalid))
+                assertNull(deps.service.companion(player))
+            }
+            deps.handlers.handle(player, ClientCheat("nylobot mage 2"))
             val bot = checkNotNull(deps.service.companion(player))
             assertFalse(bot.saveAccountOnLogout)
             assertTrue(player.saveAccountOnLogout)
@@ -395,6 +469,17 @@ class NylocasBotServiceTest {
                 NylocasBotController.bossWeapon(role, 8357)?.style,
             )
         }
+    }
+
+    @Test
+    fun `strategy two ranger uses its equipped tome and stored cadence for the magic boss`() {
+        val kit = RangerStrategy.Room().apply { configureStrategy(2) }
+        val standard = NylocasBotController.bossWeapon(0, 8356, kit)
+        org.junit.jupiter.api.Assertions.assertEquals(34725, standard?.itemId)
+        org.junit.jupiter.api.Assertions.assertEquals(3, standard?.cooldown)
+        kit.observeTomeCharges(1)
+        org.junit.jupiter.api.Assertions.assertEquals(2, NylocasBotController.bossWeapon(0, 8356, kit)?.cooldown)
+        org.junit.jupiter.api.Assertions.assertEquals(31113, NylocasBotController.bossWeapon(1, 8356, kit)?.itemId)
     }
 
     @Test

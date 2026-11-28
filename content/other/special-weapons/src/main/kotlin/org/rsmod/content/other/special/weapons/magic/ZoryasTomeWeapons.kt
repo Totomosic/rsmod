@@ -4,7 +4,6 @@ import jakarta.inject.Inject
 import jakarta.inject.Singleton
 import java.util.WeakHashMap
 import org.rsmod.api.combat.commons.CombatAttack
-import org.rsmod.api.config.refs.projanims
 import org.rsmod.api.player.protect.ProtectedAccess
 import org.rsmod.api.player.stat.magicLvl
 import org.rsmod.api.specials.SpecialAttackManager
@@ -16,6 +15,7 @@ import org.rsmod.api.weapons.WeaponAttackManager
 import org.rsmod.api.weapons.WeaponMap
 import org.rsmod.api.weapons.WeaponRepository
 import org.rsmod.content.other.special.weapons.configs.ArchiveWeaponObjs
+import org.rsmod.content.other.special.weapons.configs.ArchiveWeaponProjs
 import org.rsmod.content.other.special.weapons.configs.ArchiveWeaponSeqs
 import org.rsmod.content.other.special.weapons.configs.ArchiveWeaponSpots
 import org.rsmod.content.other.special.weapons.configs.ArchiveWeaponSynths
@@ -117,7 +117,7 @@ constructor(private val manager: WeaponAttackManager, private val buffs: ZoryasT
             var remaining = (stored - 1).coerceAtLeast(0)
             if (special && accurate) remaining = (remaining + 3).coerceAtMost(5)
             buffs.update(player, remaining)
-            manager.setNextAttackDelay(this, if (empowered || remaining > 0) 2 else 3)
+            manager.setNextAttackDelay(this, if (empowered) 2 else 3)
             anim(ArchiveWeaponSeqs.cast)
             spotanim(ArchiveWeaponSpots.cast)
             val projectile =
@@ -125,7 +125,7 @@ constructor(private val manager: WeaponAttackManager, private val buffs: ZoryasT
                     this,
                     target,
                     ArchiveWeaponSpots.travel,
-                    projanims.magic_spell,
+                    ArchiveWeaponProjs.tome,
                 )
             val (serverDelay, clientDelay) = projectile.magicDurations
             if (!accurate) {

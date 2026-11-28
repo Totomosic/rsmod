@@ -3,6 +3,7 @@ package org.localscape.nylocas.ranger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -125,6 +126,37 @@ public final class RangerStrategy
 		public int wave;
 		public int ready;
 		public int specialEnergy;
+		public int specialRegenAt = -1, specialRegenInterval = 25;
+		public void observeSpecialRegen(int next, int interval)
+		{
+			specialRegenAt = next;
+			specialRegenInterval = interval;
+		}
+		private int strategyVersion = 1;
+		private int tomeCharges;
+		public void configureStrategy(int version)
+		{
+			if (version != 1 && version != 2) throw new IllegalArgumentException("Unknown strategy: " + version);
+			strategyVersion = version;
+		}
+		public boolean strategyTwo() { return strategyVersion == 2; }
+		public boolean deferWaveTwentyFourFood(Decision decision, boolean ready, boolean actionReady,
+			int hp, int prayer, int immediateDamage, int tick)
+		{
+			return RangerFoodPolicy.deferWaveTwentyFour(this, decision, ready, actionReady, hp, prayer, immediateDamage, tick);
+		}
+		public void observeTomeCharges(int count) { tomeCharges = Math.max(0, count); }
+		public int range(Weapon weapon) { return strategyTwo() && weapon == Weapon.PIPE ? 6 : weapon.range; }
+		public int cooldown(Weapon weapon)
+		{
+			return strategyTwo() && weapon == Weapon.EYE && tomeCharges > 0 ? 2 : weapon.cooldown;
+		}
+		public int itemId(Weapon weapon)
+		{
+			return strategyTwo() && weapon == Weapon.PIPE ? 28688
+				: strategyTwo() && weapon == Weapon.EYE ? 34725 : weapon.itemId;
+		}
+		public int tomeCharges() { return tomeCharges; }
 		public boolean cleanup;
 		public Tile player;
 		public Tile magePosition, previousMagePosition;
@@ -152,6 +184,7 @@ public final class RangerStrategy
 		public final String reason;
 		public Crab approach;
 		public boolean pathToTarget;
+		private int strategyVersion = 1, roomWave;
 
 		public Decision(Crab target, Weapon weapon, Tile tile, boolean special, String rule, String reason)
 		{
@@ -311,6 +344,8 @@ public final class RangerStrategy
 	private final Set<String> completed = new HashSet<>();
 	private final Set<Integer> opened = new HashSet<>();
 	private int latestAttack = -1;
+	private int preCapTomeSpecials;
+	private boolean westElevenTomeSpecial, waveTwentyFourTomeSpecial;
 	private int westTenChinConfirmed = -1;
 	private final RangerPreCapPlanner preCap = new RangerPreCapPlanner(this);
 	private final AttackIntent<Weapon> intent = new AttackIntent<>();
@@ -321,6 +356,9 @@ public final class RangerStrategy
 		completed.clear();
 		opened.clear();
 		latestAttack = -1;
+		preCapTomeSpecials = 0;
+		westElevenTomeSpecial = false;
+		waveTwentyFourTomeSpecial = false;
 		westTenChinConfirmed = -1;
 		intent.clear();
 		groundPlanTarget = null;
@@ -330,6 +368,14 @@ public final class RangerStrategy
 	public void attacked(Decision decision, int tick)
 	{
 		preCap.confirmedAttack(decision);
+		// The adapter calls this only after native combat confirms a launched attack.
+		if (decision.strategyVersion == 2 && decision.weapon == Weapon.EYE && decision.special)
+		{
+			if (decision.roomWave < 20) preCapTomeSpecials++;
+			if (decision.target.wave == 11 && decision.target.big && decision.target.lane == Lane.WEST)
+				westElevenTomeSpecial = true;
+			if (decision.roomWave >= 24) waveTwentyFourTomeSpecial = true;
+		}
 		intent.clear();
 		if (decision.rule != null) completed.add(decision.rule);
 		if (!decision.target.big && (decision.weapon == Weapon.PIPE || decision.weapon == Weapon.CHIN))
@@ -377,9 +423,9 @@ public final class RangerStrategy
 				|| other.nulled || other.partnerNulled || other.pendingDamage != 0 || room.obstructed.contains(other.key)) continue;
 			int dx = other.point.getX() - first.point.getX(), dy = other.point.getY() - first.point.getY();
 			if (dx != dy || Math.abs(dx) != 1) continue;
-			Tile preferred = AttackTiming.pairedChild(true, room.player, room.magePosition, first.point, other.point, shot.weapon.range == 1);
+			Tile preferred = AttackTiming.pairedChild(true, room.player, room.magePosition, first.point, other.point, room.range(shot.weapon) == 1);
 			if (preferred == null || !other.point.equals(preferred)) return shot;
-			return new Decision(other, shot.weapon, shot.weapon.range == 1 ? other.point : room.player, false, null,
+			return new Decision(other, shot.weapon, room.range(shot.weapon) == 1 ? other.point : room.player, false, null,
 				"Take the other fresh child within reach of both players");
 		}
 		return shot;
@@ -391,9 +437,13 @@ public final class RangerStrategy
 		Decision decision = choose(room, tick);
 		decision = separateFreshPair(room, tick, decision);
 		decision = finishSeparateMelee(room, tick, decision);
-		if (useSpareSpecial(room, decision))
+		if (!room.strategyTwo() && useSpareSpecial(room, decision))
 			decision = new Decision(decision.target, decision.weapon == Weapon.SULPHUR ? Weapon.CLAWS : decision.weapon,
 				decision.tile, true, decision.rule, decision.reason);
+		if (room.strategyTwo() && tomeSpecialAvailable(room, decision, tick))
+			decision = new Decision(decision.target, decision.weapon, decision.tile, true, decision.rule, decision.reason);
+		decision.strategyVersion = room.strategyVersion;
+		decision.roomWave = room.wave;
 		Crab target = decision.target != null ? decision.target : decision.approach != null ? decision.approach : groundPlanTarget;
 		if (target == null) intent.clear();
 		else intent.select(target.key, decision.weapon, tick);
@@ -412,6 +462,130 @@ public final class RangerStrategy
 		if (room.wave < 8 || room.wave > 20 || remaining < 12) return false;
 		return room.specialEnergy == 1000 || room.crabs.stream().noneMatch(east -> east.wave == 6
 			&& east.lane == Lane.EAST && east.big && east.hp > 0 && !east.dying && east.pendingDamage < east.hp);
+	}
+
+	private static final List<Rule> STRATEGY_TWO_RULES = strategyTwoRules();
+
+	private static List<Rule> strategyTwoRules()
+	{
+		List<Rule> rules = new ArrayList<>();
+		for (Rule r : RULES)
+		{
+			if ("East big claw special".equals(r.name)) continue;
+			if ("South chin 3".equals(r.name))
+				r = new Rule("South crossbows 3", r.wave, r.lane, r.slot, r.big, Weapon.PIPE, r.first, r.last,
+					r.priority, r.stage.getX(), r.stage.getY(), false);
+			rules.add(r);
+		}
+		return Collections.unmodifiableList(rules);
+	}
+
+	static List<Rule> rules(Room room) { return room.strategyTwo() ? STRATEGY_TWO_RULES : RULES; }
+
+	boolean tomeSpecialAvailable(Room room, Decision action, int tick)
+	{
+		if (action.target == null || action.weapon != Weapon.EYE || action.special || room.specialEnergy < 500) return false;
+		Crab c = action.target;
+		if (room.wave >= 24 && c.wave == 24 && c.big && (c.lane == Lane.WEST || c.lane == Lane.SOUTH))
+			return !waveTwentyFourTomeSpecial;
+		if (room.wave < 7 || room.wave >= 20 || preCapTomeSpecials >= 2) return false;
+		// The named west11 special is spent even when it misses. Ordinary follow-ups
+		// finish this parent; the flexible special belongs to another target.
+		if (c.wave == 11 && c.big && c.lane == Lane.WEST) return !westElevenTomeSpecial;
+		// Keep one full special for west11. Prefer consuming its stored attacks before
+		// the flexible special, but do not carry that quota past the final pre-cap mage work.
+		if (!westElevenTomeSpecial && (preCapTomeSpecials >= 1 || room.specialEnergy < 1000)) return false;
+		if (room.tomeCharges > 0 && (!westElevenTomeSpecial || room.wave < 17)) return false;
+		if (room.tomeCharges > 0 && !reservesWaveTwentyFour(room, tick)) return false;
+		long magic = room.crabs.stream().filter(target -> target.hp > 0 && !target.dying && !target.nulled
+			&& target.style == Style.MAGIC && !target.awaitingHit(Math.max(room.ready, target.born))
+			&& target.pendingDamage < target.hp).count();
+		return magic >= (westElevenTomeSpecial ? 2 : 3);
+	}
+
+
+	private boolean reservesWaveTwentyFour(Room room, int now)
+	{
+		if (room.specialEnergy >= 1000) return true;
+		int tick = Math.max(now, room.ready);
+		int spawn = room.spawns[room.wave];
+		if (spawn < 0 || room.specialRegenInterval <= 0) return false;
+		// Future population retries can only postpone wave24. Reserve against its
+		// earliest possible admission, without assuming Death Charge or future kills.
+		int earliest = spawn + WaveSchedule.delayAfter(room.wave);
+		if (earliest < tick) earliest += ((tick - earliest + 3) / 4) * 4;
+		for (int wave = room.wave + 1; wave < 24; wave++) earliest += WaveSchedule.delayAfter(wave);
+		int restores = room.specialRegenAt > tick
+			? Math.max(0, 1 + Math.floorDiv(earliest - room.specialRegenAt, room.specialRegenInterval))
+			: Math.max(0, (earliest - tick) / room.specialRegenInterval);
+		return room.specialEnergy - 500 + restores * 100 >= 500;
+	}
+
+	private Decision strategyTwoPriority(Room room, int tick)
+	{
+		// Preserve the opening order while taking the south3 shot with the six-tile crossbows.
+		if (room.wave >= 3 && room.wave <= 4 && completed.contains("Opening east") && !completed.contains("South crossbows 3"))
+			for (Crab c : room.crabs)
+				if (c.wave == 3 && c.lane == Lane.SOUTH && c.slot == 'E' && !c.big)
+				{
+					Decision shot = strategyTwoAttack(room, tick, c, Weapon.PIPE, "South crossbows 3", 4);
+					if (shot != null) return shot;
+				}
+		// Keep the existing south7 bow before spending its five-tick window on magic support.
+		if (room.wave == 7 && !completed.contains("South bow 7"))
+			for (Crab c : room.crabs)
+				if (c.big && c.wave == 7 && c.lane == Lane.SOUTH && c.style == Style.RANGE)
+				{
+					Decision bow = strategyTwoAttack(room, tick, c, Weapon.BOW, "South bow 7", 4);
+					if (bow != null) return bow;
+				}
+		if (room.wave >= 7 && room.wave <= 9)
+			for (int wave : new int[] {7, 6})
+				for (Crab c : room.crabs)
+					if (!c.big && c.wave == wave && c.style == Style.MAGIC
+						&& (wave == 7 && c.lane == Lane.SOUTH || wave == 6 && c.lane == Lane.WEST))
+					{
+						Decision shot = strategyTwoAttack(room, tick, c, Weapon.EYE, "Tome " + c.lane + " " + wave, 48);
+						if (shot != null) return shot;
+					}
+		if (room.wave >= 11 && room.wave < 20)
+			for (Crab c : room.crabs)
+				if (c.big && c.wave == 11 && c.lane == Lane.WEST && c.style == Style.MAGIC)
+				{
+					Decision shot = strategyTwoAttack(room, tick, c, Weapon.EYE, "West tome big 11", 48);
+					if (shot != null) return shot;
+				}
+		if (room.wave >= 24 && room.wave < 30)
+		{
+			for (Lane lane : new Lane[] {Lane.WEST, Lane.SOUTH})
+				for (Crab c : room.crabs)
+					if (c.big && c.wave == 24 && c.lane == lane)
+					{
+						Weapon weapon = c.style == Style.RANGE && lane == Lane.WEST ? Weapon.PIPE
+							: c.style == Style.MAGIC ? Weapon.EYE : null;
+						if (weapon == null) continue;
+						Decision shot = strategyTwoAttack(room, tick, c, weapon, lane == Lane.WEST
+							? weapon == Weapon.PIPE ? "West big 24" : "West tome big 24" : "South tome big 24", 48);
+						if (shot != null) return shot;
+					}
+		}
+		return null;
+	}
+
+	private Decision strategyTwoAttack(Room room, int tick, Crab crab, Weapon weapon, String rule, int lastAge)
+	{
+		if (crab.hp <= 0 || crab.dying || crab.nulled || crab.awaitingHit(tick) || crab.claimed(tick)
+			|| tick - crab.born > lastAge) return null;
+		List<Candidate> options = new ArrayList<>();
+		add(options, room, null, new Decision(crab, weapon, room.player, false, rule, rule), 20000, tick, crab.born + lastAge);
+		if (options.isEmpty()) return null;
+		Candidate first = options.get(0);
+		Decision shot = first.decision;
+		if (first.at <= tick && !room.obstructed.contains(crab.key))
+			return new Decision(crab, weapon, first.position, false, rule, rule);
+		Decision move = new Decision(null, weapon, first.position, false, null, "Prepare " + rule + " @" + first.at);
+		move.approach = crab;
+		return move;
 	}
 
 	boolean scratchedEastSeven() { return completed.contains("East 7 scratch"); }
@@ -436,6 +610,8 @@ public final class RangerStrategy
 		Decision westFiveStage = openingWestFiveStage(room, tick);
 		if (westFiveStage != null) return westFiveStage;
 		if (room.wave == 31 && finalPacketFinished(room, tick)) room.cleanup = true;
+		Decision changed = room.strategyTwo() ? strategyTwoPriority(room, tick) : null;
+		if (changed != null) return changed;
 		Decision sparePipe = spareWaveTenPipe(room, tick);
 		if (sparePipe != null) return sparePipe;
 		Decision east21Pipe = east21SurvivorPipe(room, tick);
@@ -462,7 +638,7 @@ public final class RangerStrategy
 					&& !(room.wave == 20 && (crab.wave == 18 || crab.wave == 19)) && !recoverEast14) continue;
 			if (southPrepParent(crab, 25) && (age < 5 || !opened(crab) && room.wave < 27
 				&& (uncoveredRangers < 2 || uncoveredRangers > 3))) continue;
-			for (Rule rule : RULES)
+			for (Rule rule : rules(room))
 			{
 				if (rule.wave == 29 && freshSplitInReach(room, tick)) continue;
 				if (completed.contains(rule.name) || !scheduledTarget(rule, room, crab) || age < rule.first || age > rule.last
@@ -545,7 +721,7 @@ public final class RangerStrategy
 				if (!crab.big || crab.wave != 20 || crab.lane != Lane.SOUTH || age < 26 || age >= 49
 					|| crab.style != Style.RANGE || crab.hp <= 0 || crab.dying || crab.nulled
 					|| crab.claimed(tick) || crab.pendingDamage < 0 || crab.awaitingHit(tick)
-					|| room.obstructed.contains(crab.key) || crab.distance(room.player) > Weapon.PIPE.range) continue;
+					|| room.obstructed.contains(crab.key) || crab.distance(room.player) > room.range(Weapon.PIPE)) continue;
 				long replacements = room.crabs.stream().filter(c -> c != crab && c.big
 					&& (c.dying || c.hp <= 0 || c.pendingDamage >= c.hp && c.hp > 0)).count();
 				// One parent becomes two children; allow known other deaths within the raised cap.
@@ -695,9 +871,9 @@ public final class RangerStrategy
 		for (Tile tile : packetRunTiles(room.player))
 		{
 			if (tile.getX() < room.player.getX() || east21Progress(tile) >= score) continue;
-			if (planned != null && (AttackTiming.distance(tile, target, planned.decision.target.big) > Weapon.PIPE.range
+			if (planned != null && (AttackTiming.distance(tile, target, planned.decision.target.big) > room.range(Weapon.PIPE)
 				|| !clearPartnerEyeStrip(tile, target)
-				|| planned.at + Math.max(Weapon.PIPE.cooldown, (tile.distanceTo(next.rule.stage) + 1) / 2) > next.due)) continue;
+				|| planned.at + Math.max(room.cooldown(Weapon.PIPE), (tile.distanceTo(next.rule.stage) + 1) / 2) > next.due)) continue;
 			best = tile; score = east21Progress(tile);
 		}
 		if (best.equals(room.player)) return null;
@@ -717,7 +893,7 @@ public final class RangerStrategy
 		Tile barrier = tile(3301, Math.max(4248, Math.min(4249, room.player.getY())));
 		Tile atShot = target.positionAt(tick, next.at + 1);
 		if (barrier.equals(room.player) || !packetRunTiles(room.player).contains(barrier)
-			|| AttackTiming.distance(barrier, atShot, false) > next.decision.weapon.range) return null;
+			|| AttackTiming.distance(barrier, atShot, false) > room.range(next.decision.weapon)) return null;
 		groundPlanTarget = target;
 		return prepare(next.decision.weapon, barrier,
 			"Barrier for the East21 follow-up #" + target.index + " @" + next.at);
@@ -781,7 +957,7 @@ public final class RangerStrategy
 			&& !blue.nulled && !blue.partnerNulled && freshCleanup(room, blue) && blue.pendingDamage >= 0
 			&& blue.pendingDamage < blue.hp && !blue.claimed(tick) && !blue.awaitingHit(tick)
 			&& RangerFlickers.matchesNext(blue, Style.MAGIC, tick) && !room.obstructed.contains(blue.key)
-			&& blue.distance(room.player) <= Weapon.EYE.range + 2 && blue.distance(room.magePosition) <= Weapon.EYE.range
+			&& blue.distance(room.player) <= room.range(Weapon.EYE) + 2 && blue.distance(room.magePosition) <= room.range(Weapon.EYE)
 			&& clearPartnerEyeStrip(room.magePosition, blue.point));
 	}
 
@@ -795,7 +971,7 @@ public final class RangerStrategy
 			|| action.weapon != Weapon.PIPE && action.weapon != Weapon.EYE
 			|| target.pendingDamage < 0 || target.pendingDamage >= target.hp || room.obstructed.contains(target.key)) return null;
 		Tile firingTarget = target.positionAt(tick, planned.at + 1);
-		int flightRange = action.weapon == Weapon.EYE && usual.distanceTo(firingTarget) <= 2 ? 2 : action.weapon.range;
+		int flightRange = action.weapon == Weapon.EYE && usual.distanceTo(firingTarget) <= 2 ? 2 : room.range(action.weapon);
 		List<Tile> reachable = new ArrayList<>();
 		Set<Tile> seen = new HashSet<>();
 		reachable.add(room.player); seen.add(room.player);
@@ -862,7 +1038,7 @@ public final class RangerStrategy
 			|| action.weapon != Weapon.PIPE && action.weapon != Weapon.EYE
 			|| target.pendingDamage < 0 || target.pendingDamage >= target.hp || room.obstructed.contains(target.key)) return null;
 		Tile firingTarget = target.positionAt(tick, planned.at + 1);
-		int flightRange = action.weapon == Weapon.EYE && usual.distanceTo(firingTarget) <= 2 ? 2 : action.weapon.range;
+		int flightRange = action.weapon == Weapon.EYE && usual.distanceTo(firingTarget) <= 2 ? 2 : room.range(action.weapon);
 		List<Tile> reachable = new ArrayList<>();
 		Set<Tile> seen = new HashSet<>();
 		reachable.add(room.player); seen.add(room.player);
@@ -887,11 +1063,11 @@ public final class RangerStrategy
 				|| red.claimed(tick) || red.awaitingHit(tick) || tick - red.born >= 44
 				|| !RangerFlickers.matchesNext(red, Style.MELEE, tick)
 				|| !red.positionAt(tick, tick + 1).equals(red.point)) continue;
-			int partner = !red.partnerNulled && room.magePosition != null && room.mageReady <= planned.at + action.weapon.cooldown
+			int partner = !red.partnerNulled && room.magePosition != null && room.mageReady <= planned.at + room.cooldown(action.weapon)
 				? cleanupContactDistance(room.magePosition, red.point) : Integer.MAX_VALUE;
 			int before = Math.min(cleanupContactDistance(usual, red.point), partner);
 			// Ordinary post-shot cooldown can already cover this many ground steps.
-			if (before <= 2 * action.weapon.cooldown) continue;
+			if (before <= 2 * room.cooldown(action.weapon)) continue;
 			for (Tile tile : reachable)
 			{
 				if (!clearPartnerEyeStrip(tile, firingTarget) || tile.distanceTo(firingTarget) > flightRange
@@ -946,7 +1122,7 @@ public final class RangerStrategy
 			add(choices, room, null, new Decision(parent, weapon, WEST_PIPE_30.stage, false,
 				null, "Finish original West30 after the south chin"), 30000, tick, parent.born + 48, true);
 		Candidate best = choices.stream().min(Comparator.comparingInt((Candidate c) -> c.at)
-			.thenComparingInt(c -> c.decision.weapon.cooldown)).orElse(null);
+			.thenComparingInt(c -> room.cooldown(c.decision.weapon))).orElse(null);
 		if (best == null) return null;
 		if (best.at <= tick && !room.obstructed.contains(parent.key)) return best.decision;
 		Decision approach = prepare(best.decision.weapon, best.position, "Prepare original West30 finish @" + best.at);
@@ -1016,6 +1192,9 @@ public final class RangerStrategy
 	boolean assignedBig(Crab c, Room room, int age)
 	{
 		if (optionalWest27(c)) return false;
+		if (room.strategyTwo() && c.wave == 6 && c.lane == Lane.EAST) return false;
+		if (room.strategyTwo() && c.big && (c.wave == 11 && c.lane == Lane.WEST
+			|| c.wave == 24 && (c.lane == Lane.WEST || c.lane == Lane.SOUTH))) return true;
 		if (south20NullRescue(c, room, c.born + age)) return true;
 		if (room.wave >= 29 && c.style == Style.RANGE) return true;
 		if (room.wave == 20 && c.wave == 18)
@@ -1040,7 +1219,7 @@ public final class RangerStrategy
 		if (assignment == BigAssignment.EAST_10 && !opened(c)
 			&& (age < 12 || room.crabs.stream().anyMatch(small -> small.key == latestAttack
 				&& small.hp < small.ownHitHp && preCap.localEast10Clearance(small, room, at)))
-			&& at + Math.max(1, (c.hp - Math.max(0, c.pendingDamage) + 7) / 8) * Weapon.PIPE.cooldown + 2 < c.born + 26
+			&& at + Math.max(1, (c.hp - Math.max(0, c.pendingDamage) + 7) / 8) * room.cooldown(Weapon.PIPE) + 2 < c.born + 26
 			&& preCap.east10ClearanceAvailable(room, at)) return false;
 		if (assignment == BigAssignment.EAST_14 && !east14Released(c, room, c.born + age)) return false;
 		if (assignment != null) return age >= assignment.first && (c.wave != 19 || c.style == Style.MAGIC);
@@ -1090,7 +1269,7 @@ public final class RangerStrategy
 		if (remaining == null || remaining.nulled || room.obstructed.contains(remaining.key)) return true;
 		Weapon weapon = remaining.style == Style.RANGE ? Weapon.PIPE : Weapon.EYE;
 		return !RangerFlickers.matchesNext(remaining, weapon.style, tick)
-			|| remaining.distance(room.player) > weapon.range;
+			|| remaining.distance(room.player) > room.range(weapon);
 	}
 
 	private boolean east14Released(Crab parent, Room room, int tick)
@@ -1157,9 +1336,9 @@ public final class RangerStrategy
 			// Use visible recovery, range and rolled damage. The mate's intended target is unknown.
 			if (room.magePosition == null || age < 10 || c.pendingDamage < 0
 				|| c.hp - c.pendingDamage <= 0 || c.hp - c.pendingDamage > 8
-				|| c.distance(room.player) > Weapon.EYE.range || room.obstructed.contains(c.key)) return false;
+				|| c.distance(room.player) > room.range(Weapon.EYE) || room.obstructed.contains(c.key)) return false;
 			int at = c.born + age;
-			if (room.mageReady <= at + 1 && c.distance(room.magePosition) <= Weapon.EYE.range + 2) return false;
+			if (room.mageReady <= at + 1 && c.distance(room.magePosition) <= room.range(Weapon.EYE) + 2) return false;
 		}
 		// Only known mage assignments: saved east-13/south-26 bigs and old parents stay untouched.
 		return c.wave == 4 && c.lane == Lane.SOUTH || c.wave == 8 && c.lane == Lane.WEST
@@ -1176,7 +1355,7 @@ public final class RangerStrategy
 		if (crab.big && crab.wave == 18 && wave18Available(crab, room, tick))
 		{
 			int deadline = crab.born + 26;
-			int finishBudget = Math.max(1, (crab.hp + 7) / 8) * Weapon.PIPE.cooldown + 2;
+			int finishBudget = Math.max(1, (crab.hp + 7) / 8) * room.cooldown(Weapon.PIPE) + 2;
 			// West is an early opportunity, not a reason to replace useful small clearing with a bow.
 			if (crab.lane == Lane.WEST && !wave18Released(room, tick) && !opened.contains(crab.key)
 				&& tick + finishBudget < deadline) return Integer.MAX_VALUE;
@@ -1188,7 +1367,7 @@ public final class RangerStrategy
 		if (assignment == BigAssignment.EAST_14 && east14Released(crab, room, tick))
 			return crab.born + assignment.due;
 		int attacks = Math.max(1, (crab.hp + 7) / 8);
-		int cooldown = weapon.style == Style.RANGE ? Weapon.PIPE.cooldown : weapon.cooldown;
+		int cooldown = weapon.style == Style.RANGE ? room.cooldown(Weapon.PIPE) : room.cooldown(weapon);
 		int deadline = crab.born + assignment.due;
 		return opened.contains(crab.key) || tick + attacks * cooldown + 2 >= deadline
 			? deadline : Integer.MAX_VALUE;
@@ -1220,12 +1399,24 @@ public final class RangerStrategy
 	private static boolean mageCanService(Crab c, Room room, int at)
 	{
 		return room.magePosition != null && room.mageReady <= at + 1 && at <= room.mageReady + 2
-			&& c.distance(room.magePosition) <= Weapon.EYE.range;
+			&& c.distance(room.magePosition) <= room.range(Weapon.EYE);
 	}
 
 	boolean deferMageSmall(Crab c, Room room, int age)
 	{
-		if (c.partnerNulled || opened(c) || c.slot != 'N') return false;
+		if (room.strategyTwo() && c.wave == 11 && c.lane == Lane.SOUTH && !c.big
+			&& !c.partnerNulled && !opened(c) && mageCanService(c, room, c.born + age))
+		{
+			// Mage owns west first. When west is covered, their next ready shot owns east;
+			// take another ranger/mage until observed cooldown or movement releases this one.
+			boolean westAvailable = room.crabs.stream().anyMatch(other -> other != c && !other.big
+				&& other.wave == 11 && other.lane == Lane.SOUTH && other.slot == 'W'
+				&& other.hp > 0 && !other.dying && !other.partnerNulled && other.style == Style.MAGIC
+				&& other.pendingDamage < other.hp && !other.awaitingHit(c.born + age)
+				&& other.distance(room.magePosition) <= Weapon.EYE.range);
+			if (c.slot == 'W' || !westAvailable) return true;
+		}
+		if (c.partnerNulled || opened(c) || c.slot != 'N' || room.strategyTwo() && c.wave == 6 && c.lane == Lane.WEST) return false;
 		boolean assigned = c.wave == 5 && c.lane == Lane.EAST && age <= 15
 			|| c.wave == 6 && c.lane == Lane.WEST && age <= 7;
 		return assigned && mageCanService(c, room, c.born + age);
@@ -1272,7 +1463,7 @@ public final class RangerStrategy
 		{
 			if (c.lane != Lane.SPLIT || c.big || !freshCleanup(room, c) || c.dying || c.nulled || c.hp <= 0
 				|| c.claimed(tick) || c.awaitingHit(tick) || room.obstructed.contains(c.key)) continue;
-			int reach = c.style == Style.RANGE ? Weapon.PIPE.range : c.style == Style.MAGIC ? Weapon.EYE.range : 1;
+			int reach = c.style == Style.RANGE ? room.range(Weapon.PIPE) : c.style == Style.MAGIC ? room.range(Weapon.EYE) : 1;
 			if (c.distance(room.player) <= reach) return true;
 		}
 		return false;
@@ -1281,7 +1472,7 @@ public final class RangerStrategy
 	private Reservation reservation(Room room, int tick)
 	{
 		List<Reservation> reservations = new ArrayList<>();
-		for (Rule rule : RULES)
+		for (Rule rule : rules(room))
 		{
 			if ("West magic big 19".equals(rule.name))
 			{
@@ -1292,10 +1483,10 @@ public final class RangerStrategy
 				int at = crab.born + 3;
 				if (at < Math.max(tick, room.ready) || !RangerFlickers.matchesNext(crab, Style.MAGIC, at)) continue;
 				Tile target = crab.positionAt(tick, at + 1);
-				Tile position = AttackTiming.attackTile(room.player, target, true, Weapon.EYE.range);
+				Tile position = AttackTiming.attackTile(room.player, target, true, room.range(Weapon.EYE));
 				int travel = Math.max(0, (room.player.distanceTo(position) + 1) / 2 - 1);
 				if (room.obstructed.contains(crab.key)) travel = Math.max(1, travel);
-				if (tick + travel <= at && AttackTiming.distance(position, target, true) <= Weapon.EYE.range)
+				if (tick + travel <= at && AttackTiming.distance(position, target, true) <= room.range(Weapon.EYE))
 					reservations.add(new Reservation(rule, at));
 				continue;
 			}
@@ -1305,7 +1496,7 @@ public final class RangerStrategy
 				|| room.wave < 20 && rule.wave != 10 && rule.wave != 20) continue;
 			// A late west23 pipe must leave cooldown for west24's last safe range request.
 			if ("West south flicker 23".equals(rule.name) && room.spawns[24] >= 0
-				&& tick + Weapon.PIPE.cooldown > room.spawns[24] + 3 && !completed.contains("West big 24")
+				&& tick + room.cooldown(Weapon.PIPE) > room.spawns[24] + 3 && !completed.contains("West big 24")
 				&& room.crabs.stream().anyMatch(c -> c.wave == 24 && c.big && c.lane == Lane.WEST
 					&& !c.dying && !c.nulled && !c.claimed(tick) && !c.awaitingHit(tick))) continue;
 			if (rule.wave <= room.wave)
@@ -1340,7 +1531,7 @@ public final class RangerStrategy
 
 	// A due packet or assigned recovery defines the task. Clearing has multiple
 	// legal methods (including helping): rank those by their simulated room outcomes.
-	private enum Task { PACKET, FINAL_RANGERS, TRANSITION_18, RECOVER_PARENT, RESCUE, CLEAR }
+	private enum Task { PACKET, FINAL_RANGERS, TRANSITION_18, RECOVER_PARENT, WEST_20_RECOVERY, RESCUE, CLEAR }
 
 	private Task postCapTask(Room room, Candidate c, boolean freshRange)
 	{
@@ -1353,6 +1544,11 @@ public final class RangerStrategy
 		if (room.wave == 20 && crab.wave == 18 && crab.big) return Task.TRANSITION_18;
 		if (room.wave == 20 && crab.wave == 19 && crab.big || east14Recovery(crab, room, c.at - crab.born)
 			|| southPrepParent(crab, 25) || southPrepParent(crab, 27)) return Task.RECOVER_PARENT;
+		// A confirmed low west20 bow leaves one safe local melee recovery window.
+		// Existing18/19 recovery and the East21 return reservation stay ahead of it.
+		if (room.strategyTwo() && room.wave == 20 && crab.big && crab.wave == 20 && crab.lane == Lane.WEST
+			&& d.weapon == Weapon.SULPHUR && completed.contains("West bow flicker 20") && opened(crab))
+			return Task.WEST_20_RECOVERY;
 		if (!freshRange && requiredMageBackup(crab, room, c.at - crab.born)
 			|| south20NullRescue(crab, room, c.at) || crab.partnerNulled && room.wave >= 30
 			&& freshCleanup(room, crab)) return Task.RESCUE;
@@ -1405,7 +1601,7 @@ public final class RangerStrategy
 				if (freshAlternative) preference -= 6;
 				else if (committed(d, tick)) preference += 8;
 				if (!crab.big && room.wave >= 28 && c.at == tick && d.weapon == Weapon.EYE
-					&& crab.distance(room.player) < Weapon.EYE.range
+					&& crab.distance(room.player) < room.range(Weapon.EYE)
 					&& (room.wave == 31 || crab.lane == Lane.SPLIT && tick - crab.born <= 12)
 					&& choices.stream().anyMatch(other -> other.decision.rule == null
 						&& other.decision.weapon == Weapon.PIPE && !other.decision.target.big
@@ -1413,7 +1609,7 @@ public final class RangerStrategy
 						&& other.decision.target.hp >= 8 && other.decision.target.born <= crab.born - 4
 						&& (room.wave < 31 || tick - other.decision.target.born >= 36))) preference += 8;
 			}
-			planner.offer(c, d.target.key, RoomPlanner.Strike.valueOf(d.weapon.name()), c.at, c.position, d.special, preference);
+			planner.offer(c, d.target.key, RoomPlanner.Strike.valueOf(d.weapon.name()), c.at, c.position, d.special || room.strategyTwo() && tomeSpecialAvailable(room, d, tick), preference);
 		}
 		return planner.choose();
 	}
@@ -1459,11 +1655,11 @@ public final class RangerStrategy
 			if (action.weapon == Weapon.CHIN && room.crabs.stream().anyMatch(c -> optionalWest27(c)
 				&& c.hp > 0 && !c.dying && !c.nulled && c.style == Style.RANGE
 				&& c.positionAt(tick, launch + 1).distanceTo(target) <= 1)) continue;
-			Tile position = AttackTiming.attackTile(room.player, target, crab.big, action.weapon.range);
+			Tile position = AttackTiming.attackTile(room.player, target, crab.big, room.range(action.weapon));
 			int travel = (room.player.distanceTo(position) + 1) / 2;
 			int approachCycles = Math.max(0, travel - 1);
 			if (room.obstructed.contains(crab.key)) approachCycles = Math.max(1, approachCycles);
-			if (tick + approachCycles > at || AttackTiming.distance(position, target, crab.big) > action.weapon.range) continue;
+			if (tick + approachCycles > at || AttackTiming.distance(position, target, crab.big) > room.range(action.weapon)) continue;
 			if (next != null && !next.rule.name.equals(action.rule))
 			{
 				int stageTravel = (position.distanceTo(next.rule.stage) + 1) / 2;
@@ -1472,8 +1668,8 @@ public final class RangerStrategy
 				if ((next.rule == WEST_PIPE_30 || next.rule == WEST_PIPE_24)
 					&& room.wave == next.rule.wave && next.due == room.spawns[room.wave] + next.rule.first
 					&& (!room.player.equals(next.rule.stage) || stageTravel > 0
-						|| next.rule == WEST_PIPE_24 && crab.distance(room.player) >= action.weapon.range)) return;
-				if (at + Math.max(action.weapon.cooldown, stageTravel) > next.due) return;
+						|| next.rule == WEST_PIPE_24 && crab.distance(room.player) >= room.range(action.weapon))) return;
+				if (at + Math.max(room.cooldown(action.weapon), stageTravel) > next.due) return;
 			}
 			candidates.add(new Candidate(action, score, at, position));
 			return;
@@ -1489,7 +1685,7 @@ public final class RangerStrategy
 			boolean needsApproach = room.crabs.stream().anyMatch(c -> WEST_PIPE_5.matches(c)
 				&& tick <= c.born + WEST_PIPE_5.last && c.hp > 0 && !c.dying && !c.nulled
 				&& !c.claimed(tick) && !c.awaitingHit(tick) && !opened(c)
-				&& (c.distance(room.player) > Weapon.PIPE.range || room.obstructed.contains(c.key)));
+				&& (c.distance(room.player) > room.range(Weapon.PIPE) || room.obstructed.contains(c.key)));
 			if (!needsApproach) return null;
 		}
 		else if (tick >= room.ready) return null;
@@ -1519,7 +1715,9 @@ public final class RangerStrategy
 	private Decision spareWaveTenPipe(Room room, int tick)
 	{
 		int birth = room.spawns[10], due = birth + 3;
-		if (room.wave != 10 || birth < 0 || tick < birth + 1 || tick > due || room.ready > due
+		// V2 must finish West -> East -> South before the west11 tome opening.
+		// This optional two-tick shot otherwise pushes South onto wave11's spawn.
+		if (room.strategyTwo() || room.wave != 10 || birth < 0 || tick < birth + 1 || tick > due || room.ready > due
 			|| westTenChinConfirmed != birth + 1 || tick < due && room.ready <= tick) return null;
 		Crab east = room.crabs.stream().filter(c -> EAST_CHIN_10.matches(c) && c.hp > 0 && !c.dying).findFirst().orElse(null);
 		Crab south = room.crabs.stream().filter(c -> c.wave == 10 && c.lane == Lane.SOUTH && !c.big
@@ -1535,21 +1733,21 @@ public final class RangerStrategy
 			for (int x = 3293; x <= 3297; x++) for (int y = 4247; y <= 4250; y++)
 			{
 				Tile stand = tile(x, y);
-				if (room.player.distanceTo(stand) > 2 * (due - tick) || stand.distanceTo(beforePipe) > Weapon.PIPE.range + 3) continue;
-				Tile fire = AttackTiming.attackTile(stand, atPipe, false, Weapon.PIPE.range);
-				if (stand.distanceTo(fire) > 2 || AttackTiming.distance(fire, atPipe, false) > Weapon.PIPE.range) continue;
-				Tile eastTarget = east == null ? EAST_CHIN_10.stage.dx(Weapon.CHIN.range)
+				if (room.player.distanceTo(stand) > 2 * (due - tick) || stand.distanceTo(beforePipe) > room.range(Weapon.PIPE) + 3) continue;
+				Tile fire = AttackTiming.attackTile(stand, atPipe, false, room.range(Weapon.PIPE));
+				if (stand.distanceTo(fire) > 2 || AttackTiming.distance(fire, atPipe, false) > room.range(Weapon.PIPE)) continue;
+				Tile eastTarget = east == null ? EAST_CHIN_10.stage.dx(room.range(Weapon.CHIN))
 					: east.positionAt(tick, birth + 6);
-				Tile eastFire = AttackTiming.attackTile(fire, eastTarget, false, Weapon.CHIN.range);
+				Tile eastFire = AttackTiming.attackTile(fire, eastTarget, false, room.range(Weapon.CHIN));
 				// The Pipe may walk this cycle; the cooldown plus East's launch cycle
 				// still cover at most two runs. South then has its normal three cycles.
-				if (fire.distanceTo(eastFire) > 2 * Weapon.PIPE.cooldown) continue;
+				if (fire.distanceTo(eastFire) > 2 * room.cooldown(Weapon.PIPE)) continue;
 				if (south != null)
 				{
-					Tile southFire = AttackTiming.attackTile(eastFire, south.positionAt(tick, birth + 9), false, Weapon.CHIN.range);
-					if (eastFire.distanceTo(southFire) > 2 * Weapon.CHIN.cooldown) continue;
+					Tile southFire = AttackTiming.attackTile(eastFire, south.positionAt(tick, birth + 9), false, room.range(Weapon.CHIN));
+					if (eastFire.distanceTo(southFire) > 2 * room.cooldown(Weapon.CHIN)) continue;
 				}
-				int cost = (stand.distanceTo(atPipe) >= Weapon.PIPE.range ? 1000 : 0)
+				int cost = (stand.distanceTo(atPipe) >= room.range(Weapon.PIPE) ? 1000 : 0)
 					+ (crab.hp - crab.pendingDamage) * 30 + stand.distanceTo(fire) * 40
 					+ stand.distanceTo(tile(3295, 4248)) * 5 + room.player.distanceTo(stand) + stand.distanceTo(atPipe);
 				if (cost >= bestCost) continue;
@@ -1583,7 +1781,7 @@ public final class RangerStrategy
 		// After walking one tile the survivor is in Pipe range from the east barrier.
 		// A lethal first throw on its neighbour leaves no second target for a rechin.
 		Tile nextTile = AttackTiming.position(survivor.point, Lane.EAST.ordinal(), tick - survivor.born, 1);
-		if (room.player.distanceTo(nextTile) > Weapon.PIPE.range) return null;
+		if (room.player.distanceTo(nextTile) > room.range(Weapon.PIPE)) return null;
 		return new Decision(survivor, Weapon.PIPE, room.player, false, null, "Pipe the uncovered East21 survivor");
 	}
 

@@ -115,6 +115,13 @@ public final class MageStrategy
 		public final Set<Integer> dinhObstructed = new HashSet<>();
 		public final int[] spawns = new int[32];
 		public int wave, ready, specialEnergy;
+		private int strategyVersion = 1;
+		public void configureStrategy(int version)
+		{
+			if (version != 1 && version != 2) throw new IllegalArgumentException("Unsupported strategy: " + version);
+			strategyVersion = version;
+		}
+		public boolean strategyTwo() { return strategyVersion == 2; }
 		public Tile player = tile(3296, 4244);
 		public Tile rangerPosition, previousRangerPosition;
 		public boolean shadowOpening = true;
@@ -219,6 +226,26 @@ public final class MageStrategy
 		new Assignment("East magic 31", 31, Lane.EAST, 'N', false, Weapon.EYE, 1, 25, 3300, 4249)
 	);
 
+	private static final List<Assignment> V2_ASSIGNMENTS = new ArrayList<>();
+	static
+	{
+		for (Assignment assignment : ASSIGNMENTS)
+			if (!assignment.name.equals("West magic 6") && !assignment.name.equals("South magic 7")
+				&& !assignment.name.equals("West big 11") && !assignment.name.equals("South big 24"))
+				V2_ASSIGNMENTS.add(assignment);
+		V2_ASSIGNMENTS.add(new Assignment("East melee big 6", 6, Lane.EAST, (char) 0, true,
+			Weapon.SCYTHE, 7, 30, 3301, 4248));
+		V2_ASSIGNMENTS.add(new Assignment("South east magic 11", 11, Lane.SOUTH, 'E', false,
+			Weapon.EYE, 5, 20, 3297, 4245));
+	}
+
+	private static List<Assignment> assignments(Room room)
+	{
+		return room.strategyVersion == 2 ? V2_ASSIGNMENTS : ASSIGNMENTS;
+	}
+
+	private final Set<Integer> westFiveChildren = new HashSet<>();
+	private boolean westFiveSplitHit;
 	private final Set<String> completed = new HashSet<>();
 	private final Set<Integer> opened = new HashSet<>();
 	private final AttackIntent<Weapon> intent = new AttackIntent<>();
@@ -229,18 +256,19 @@ public final class MageStrategy
 	private int west6PreparedAt = -1;
 	private int east15PreparedAt = -1;
 	private int eastBarrage11Tick = -1;
-	private int westDinh12Tick = -1;
+	private int westDinh12Tick = -1, east24ScytheTick = -1;
 	private boolean south11GroundPrepared;
 	private int staged22ContactKey = -1, staged22ContactAt = -1, unsafe22ContactAt = -1;
 	private static final class EarlySplit
 	{
 		final int parent, born;
-		final boolean southFour;
+		final boolean southFour, westFive;
 		final Tile point, stage;
 		EarlySplit(Crab c)
 		{
 			parent = c.key; born = c.splitAt; point = c.point;
 			southFour = c.wave == 4 && c.lane == Lane.SOUTH;
+			westFive = c.wave == 5 && c.lane == Lane.WEST;
 			stage = c.point.getX() < 3290 ? tile(3291, Math.max(4243, Math.min(4252, c.point.getY() + 1)))
 				: c.point.getY() < 4243 ? tile(Math.max(3292, Math.min(3299, c.point.getX() + 1)), 4243)
 				: tile(Math.max(3292, Math.min(3299, c.point.getX() - 1)), Math.max(4245, Math.min(4252, c.point.getY() + 1)));
@@ -256,8 +284,9 @@ public final class MageStrategy
 	public void reset()
 	{
 		completed.clear();
+		westFiveChildren.clear(); westFiveSplitHit = false;
 		earlySplits.clear(); earlyChildren.clear(); southFourChildren.clear(); earlyPlan = null; southFourPacketAt = -1;
-		westDinh12Tick = -1;
+		westDinh12Tick = east24ScytheTick = -1;
 		south11GroundPrepared = false;
 		staged22ContactKey = staged22ContactAt = unsafe22ContactAt = -1;
 		opened.clear();
@@ -276,6 +305,7 @@ public final class MageStrategy
 	public void attacked(Decision decision, int observationTick, int requestTick)
 	{
 		intent.clear();
+		if (westFiveChildren.contains(decision.target.key)) westFiveSplitHit = true;
 		if (earlyChildren.contains(decision.target.key)) earlyPlan = null;
 		if ("South4 red intercept".equals(decision.rule)) southFourPacketAt = requestTick;
 		if ("West magic 6".equals(decision.rule)) southFourPacketAt = -1;
@@ -291,17 +321,24 @@ public final class MageStrategy
 		if ("East barrage 11".equals(decision.rule)) eastBarrage11Tick = anchor;
 		if ("12 east scythe".equals(decision.rule)) { scythe12 = anchor; south11GroundPrepared = false; }
 		if ("26 Dinh on 28".equals(decision.rule)) south26Sweep = anchor;
+		if ("29 south Dinh".equals(decision.rule))
+		{
+			completed.add("26 Dinh on 28"); completed.add("South big 29");
+		}
 		if ("21 west barrage".equals(decision.rule)) barrage21 = anchor;
+		if (decision.weapon == Weapon.SCYTHE && decision.target.big && decision.target.wave == 24
+			&& decision.target.lane == Lane.EAST) east24ScytheTick = anchor;
 		decision.target.ownHitUntil = observationTick + (decision.weapon.style == Style.MELEE ? 1 : 2);
 		decision.target.ownHitHp = decision.target.hp;
 	}
 
 	static boolean eligible(Room room, Crab c, int tick)
 	{
-		return c.hp > 0 && !c.dying && !c.nulled && optionalWest27Allowed(room, c, tick)
+		return !v2RangerOwned(room, c) && c.hp > 0 && !c.dying && !c.nulled && optionalWest27Allowed(room, c, tick)
 			&& (!c.claimed(tick) || cleanupCooperation(room, c)) && !c.awaitingHit(tick) && tick - c.born < 49
 			&& (room.wave - c.wave <= MAX_WAVE_AGE || assignedPostcapBig(c) || room.wave == 18 && east13(c))
-			&& (cleanupCooperation(room, c) || (!rangerOwned(c) || pillarEastBlocker(room, c, tick)) && !rangerPacket(c, tick))
+			&& (cleanupCooperation(room, c) || (!rangerOwned(c) || room.strategyVersion == 2 && c.wave == 11 && c.lane == Lane.SOUTH
+				|| pillarEastBlocker(room, c, tick)) && !rangerPacket(c, tick))
 			&& !dimmed(room, c);
 	}
 
@@ -332,6 +369,7 @@ public final class MageStrategy
 
 	private enum Packet
 	{
+		EAST_6("East melee big 6", 6, Lane.EAST, '\0', true, Weapon.SCYTHE, 3301, 4248),
 		WEST_8("West big 8", 8, Lane.WEST, '\0', true, Weapon.EYE, 3290, 4249),
 		EAST_11("East barrage 11", 11, Lane.EAST, '\0', false, Weapon.BARRAGE, 3301, 4249),
 		EAST_12("12 east scythe", 12, Lane.EAST, '\0', false, Weapon.SCYTHE, 3301, 4248),
@@ -340,6 +378,7 @@ public final class MageStrategy
 		NORTH_21("21 north sulphur", -1, null, '\0', false, Weapon.SULPHUR, 3291, 4251),
 		SOUTH_22("22 south Dinh", 22, Lane.SOUTH, 'W', false, Weapon.DINH, 3295, 4244),
 		SOUTH_26("26 Dinh on 28", 26, Lane.SOUTH, '\0', true, Weapon.DINH, 3293, 4245),
+		SOUTH_29_DINH("29 south Dinh", 29, Lane.SOUTH, '\0', true, Weapon.DINH, 3295, 4243),
 		SOUTH_29("South big 29", 29, Lane.SOUTH, '\0', true, Weapon.SCYTHE, 3295, 4243);
 
 		final String label;
@@ -401,7 +440,10 @@ public final class MageStrategy
 	private List<Window> windows(Room room, int tick)
 	{
 		List<Window> result = new ArrayList<>();
-		int s8 = spawn(room, 8, tick);
+		int s6 = spawn(room, 6, tick), s8 = spawn(room, 8, tick);
+		// Reserve the entry swing and its travel while still clearing the observed west-five children.
+		if (room.strategyVersion == 2 && s6 >= 0 && room.wave >= 5 && room.wave <= 7)
+			result.add(new Window(Packet.EAST_6, 6, s6 + 7, s6 + 8));
 		int s11 = spawn(room, 11, tick), s12 = spawn(room, 12, tick), s21 = spawn(room, 21, tick), s22 = spawn(room, 22, tick), s28 = spawn(room, 28, tick);
 		// Reserve the return and cooldown during wave 7 for the parent at the west lane mouth.
 		if (s8 >= 0 && (room.wave == 7 || room.wave == 8 && room.crabs.stream().anyMatch(c ->
@@ -425,20 +467,31 @@ public final class MageStrategy
 			result.add(new Window(Packet.NORTH_21, 21, due, due + 1));
 		}
 		if (s22 >= 0 && room.wave < 29) result.add(new Window(Packet.SOUTH_22, 22,
-			Math.max(s22 + 9, dinh22DeferredUntil), s22 + (dinh22DeferredUntil >= 0 ? 15 : 19)));
-		if (s28 >= 0 && room.wave < 31) result.add(new Window(Packet.SOUTH_26, 28, s28 + 8, s28 + 10));
+			Math.max(s22 + (room.strategyVersion == 2 ? 13 : 9), dinh22DeferredUntil),
+			s22 + (room.strategyVersion == 2 ? 19 : dinh22DeferredUntil >= 0 ? 15 : 19)));
+		if (s28 >= 0 && room.wave < 31 && !insta29(room)) result.add(new Window(Packet.SOUTH_26, 28, s28 + 8, s28 + 10));
 		// The south parent reaches the doorway at age seven, even if either later wave stalls.
 		if ((room.wave == 29 || room.wave == 30) && room.spawns[29] >= 0
 			&& room.crabs.stream().anyMatch(c -> c.wave == 29 && c.lane == Lane.SOUTH && c.big
 				&& c.hp > 0 && eligible(room, c, tick)))
-			result.add(new Window(Packet.SOUTH_29, 29, room.spawns[29] + 7, room.spawns[29] + 8));
+			result.add(new Window(insta29(room) && room.specialEnergy >= 500 ? Packet.SOUTH_29_DINH : Packet.SOUTH_29,
+				29, room.spawns[29] + 7, room.spawns[29] + 8));
 		if (room.wave == 30 && room.spawns[30] >= 0 && room.crabs.stream().anyMatch(c ->
 			c.wave == 29 && c.lane == Lane.SOUTH && c.big && !c.dying && !c.nulled && tick - c.born < 49))
 			result.add(new Window(Packet.SOUTH_29, 30, room.spawns[30] + 3, room.spawns[30] + 3));
 		result.removeIf(w -> completed.contains(w.packet.label) || tick > w.last || w.packet.weapon == Weapon.DINH && room.specialEnergy < 500
-			|| onlyNulledPrimaries(room, w, tick) || w.packet == Packet.SOUTH_22 && tick == unsafe22ContactAt);
+			|| onlyNulledPrimaries(room, w, tick) || w.packet == Packet.SOUTH_22
+				&& (tick == unsafe22ContactAt || unsafeV2East22(room, tick)));
 		result.sort(Comparator.comparingInt(w -> w.due));
 		return result;
+	}
+
+	private boolean unsafeV2East22(Room room, int tick)
+	{
+		if (room.strategyVersion != 2 || room.spawns[22] < 0 || tick < room.spawns[22] + 13) return false;
+		Crab anchor = late22Anchor(room, tick);
+		return anchor != null && anchor.distance(room.player) <= 3
+			&& !sweep22(room, dinh22Contact(room.player, anchor, 0), anchor, tick, 0).vulnerable.isEmpty();
 	}
 
 	private boolean onlyNulledPrimaries(Room room, Window window, int tick)
@@ -457,6 +510,8 @@ public final class MageStrategy
 
 	private boolean matchesPacket(Room room, Window window, Crab crab)
 	{
+		if (room.strategyVersion == 2 && window.packet == Packet.SOUTH_22)
+			return crab.wave == 22 && crab.lane == Lane.EAST && crab.big && crab.fighting;
 		return window.packet.matches(room, crab) || window.packet == Packet.SOUTH_22 && dinh22DeferredUntil >= 0
 			&& crab.wave == 22 && crab.lane == Lane.WEST && crab.big;
 	}
@@ -466,7 +521,7 @@ public final class MageStrategy
 		Crab normal = room.crabs.stream().filter(c -> eligible(room, c, tick) && matchesNext(c, window.packet.weapon.style, tick))
 			.filter(c -> matchesPacket(room, window, c))
 			.filter(c -> window.packet != Packet.SOUTH_22 || (c.big
-				? c.distance(room.player) <= (dinh22DeferredUntil >= 0 && c.lane == Lane.WEST ? 3 : 1)
+				? c.distance(room.player) <= (room.strategyVersion == 2 || dinh22DeferredUntil >= 0 && c.lane == Lane.WEST ? 3 : 1)
 				: tick - c.born <= (dinh22DeferredUntil >= 0 ? 15 : 13)))
 			.filter(c -> window.packet != Packet.SOUTH_22 || dinh22DeferredUntil < 0
 				|| !room.obstructed.contains(c.key) && c.distance(room.player) <= 3)
@@ -475,6 +530,12 @@ public final class MageStrategy
 				: window.packet == Packet.SOUTH_22 ? (c.big ? 100 : 0)
 				: window.packet == Packet.NORTH_21 && c.point.getY() >= 4250 && c.distance(room.player) <= 3 ? -1 : 0)
 				.thenComparingInt(c -> c.distance(room.player)).thenComparingInt(c -> -c.born).thenComparingInt(c -> c.key)).orElse(null);
+		if (room.strategyVersion == 2 && window.packet == Packet.SOUTH_22 && normal != null
+			&& (!cardinal22Contact(room.player, normal.point)
+				&& (room.player.distanceTo(dinh22Contact(room.player, normal, 0)) > 2 || room.obstructed.contains(normal.key))
+				|| !sweep22(room, dinh22Contact(room.player, normal, 0), normal, tick, 0).vulnerable.isEmpty())) return null;
+		if (window.packet == Packet.SOUTH_29_DINH && normal != null
+			&& !sweep22(room, dinh22Contact(room.player, normal, 0), normal, tick, 0).vulnerable.isEmpty()) return null;
 		if (window.packet == Packet.SOUTH_22 && dinh22DeferredUntil >= 0 && tick >= window.due && normal != null && !normal.big)
 		{
 			Crab alternative = nearby22Big(room, normal, tick, tick);
@@ -565,6 +626,10 @@ public final class MageStrategy
 		if (room.specialEnergy - 500 + regens * 100 < 1000) return null;
 		if (next != null && launch + Weapon.DINH.cooldown > next.due) return null;
 		if (room.wave == 8 && room.crabs.stream().anyMatch(c -> west8(c) && eligible(room, c, tick))) return null;
+		// A wounded west-eight parent can step into the native hunt on its impact tick.
+		// Preserve its ordinary finishing cast before spending a spare pre-cap sweep.
+		if (room.strategyVersion == 2 && room.crabs.stream().anyMatch(c -> west8(c)
+			&& c.hp > 0 && !c.dying && !c.nulled && !c.awaitingHit(tick))) return null;
 		Crab target = null;
 		Tile stage = null;
 		int best = 0;
@@ -863,6 +928,8 @@ public final class MageStrategy
 		if (south11GroundPrepared && completed.contains("South magic 11") && room.player.getY() >= 4249)
 			south11GroundPrepared = false;
 		Decision d = decideNext(room, tick);
+		Decision westReturn = westTwentyFiveReturn(room, tick, d);
+		if (westReturn != null) return westReturn;
 		d = separateFreshPair(room, tick, d);
 		d = finishSeparateMelee(room, tick, d);
 		Decision spare = finishBeforeLane(room, tick, d);
@@ -898,6 +965,21 @@ public final class MageStrategy
 			return stage(d.weapon, entry, "Reach west aperture during cooldown: " + d.reason);
 		}
 		return d;
+	}
+
+	private Decision westTwentyFiveReturn(Room room, int tick, Decision normal)
+	{
+		if (room.strategyVersion != 2 || room.wave != 24 || room.ready - tick != 4
+			|| tick != east24ScytheTick + 1 || normal.target != null || normal.special) return null;
+		Crab east = room.crabs.stream().filter(c -> c.big && c.wave == 24 && c.lane == Lane.EAST)
+			.findFirst().orElse(null);
+		if (east == null || !(east.hp <= 0 && east.dying || east.hp > 0 && east.pendingDamage >= east.hp)) return null;
+		// Keep every remaining owned parent and an immediately useful melee
+		// clearance. Otherwise spend the first free running tick on the west return,
+		// before an optional native spellbook swap can pause that ground route.
+		if (room.crabs.stream().anyMatch(c -> c != east && assignedPostcapBig(c) && eligible(room, c, tick)
+			|| !c.big && c.style == Style.MELEE && eligible(room, c, tick) && clearMeleeContact(room, c))) return null;
+		return stage(Weapon.SCYTHE, tile(3291, 4248), "Return west25 during the lethal east24 flight");
 	}
 
 	/** Use an attack-ready slot on the return only after the ranger's lane opener. */
@@ -986,7 +1068,7 @@ public final class MageStrategy
 			Decision south = openingEye(room, tick, 4, Lane.SOUTH, 'W', tile(3295, 4243), "South big 4");
 			if (south != null) return south;
 		}
-		if (southFourPacketAt >= 0 && tick > southFourPacketAt && tick <= southFourPacketAt + 8
+		if (room.strategyVersion == 1 && southFourPacketAt >= 0 && tick > southFourPacketAt && tick <= southFourPacketAt + 8
 			&& tick < room.ready && room.wave <= 6 && !completed.contains("West magic 6"))
 			return stage(Weapon.EYE, tile(3292, 4249), "Return west during South4 intercept cooldown");
 		List<Window> windows = windows(room, tick);
@@ -994,9 +1076,9 @@ public final class MageStrategy
 		if (next != null && next.packet == Packet.EAST_12 && room.spawns[12] >= 0 && tick < next.due
 			&& room.ready >= next.due && !room.player.equals(next.packet.stage))
 			return stage(Weapon.SCYTHE, next.packet.stage, "Line up the south east-12 scythe");
-		Decision westEleven = approachElevenPair(room, tick, next);
+		Decision westEleven = room.strategyVersion == 2 ? null : approachElevenPair(room, tick, next);
 		if (westEleven != null) return westEleven;
-		Decision southSwap = prepareSouthElevenSwap(room, tick, next);
+		Decision southSwap = room.strategyVersion == 2 ? null : prepareSouthElevenSwap(room, tick, next);
 		if (southSwap != null) return southSwap;
 		Decision beforeSouth = clearBeforeSouth29(room, tick, next);
 		if (beforeSouth != null) return beforeSouth;
@@ -1010,6 +1092,8 @@ public final class MageStrategy
 		}
 
 		List<Candidate> candidates = actions(room, tick, next);
+		Decision optionalSeventeen = earlySeventeen(room, tick, next, candidates);
+		if (optionalSeventeen != null) return optionalSeventeen;
 		Decision opening = southFourFollowthrough(room, tick, candidates);
 		if (opening != null) return opening;
 		Candidate best = selectTask(room, tick, windows, candidates);
@@ -1200,7 +1284,7 @@ public final class MageStrategy
 		{
 			for (Window w : windows)
 			{
-				if (w.packet == Packet.SOUTH_22)
+				if (w.packet == Packet.SOUTH_22 && room.strategyVersion == 1)
 				{
 					Decision clear = clearSouthBeforeDinh22(room, tick);
 					if (clear != null) return clear;
@@ -1221,7 +1305,8 @@ public final class MageStrategy
 						Decision contact = stageMoving22Contact(room, target, tick);
 						if (contact != null) return contact;
 					}
-					Tile firing = w.packet == Packet.WEST_12 && northTwelveRoute(room, tick) ? tile(3293, 4250) : w.packet.stage;
+					Tile firing = room.strategyVersion == 2 && w.packet == Packet.SOUTH_22
+						? dinh22Contact(room.player, target, 0) : w.packet == Packet.WEST_12 && northTwelveRoute(room, tick) ? tile(3293, 4250) : w.packet.stage;
 					return new Decision(target, w.packet.weapon, firing, w.packet.weapon == Weapon.DINH, w.packet.label, w.packet.label);
 				}
 			}
@@ -1248,6 +1333,7 @@ public final class MageStrategy
 				|| guidanceDeferred(room, c, tick)) continue;
 			addLateBarrage(room, tick, next, c, candidates);
 			addAssignments(room, tick, next, c, candidates);
+			addSouthNineteenRecovery(room, tick, next, c, candidates);
 			if (!east13(c)) addClearing(room, tick, next, c, candidates, idleRange);
 		}
 		addSharedLane(room, tick, next, candidates);
@@ -1343,13 +1429,16 @@ public final class MageStrategy
 	private void addAssignments(Room room, int tick, Window next, Crab c, List<Candidate> candidates)
 	{
 		int age = tick - c.born;
-		for (Assignment a : ASSIGNMENTS)
+		for (Assignment a : assignments(room))
 		{
 			if (!a.matches(c) || age > a.last) continue;
+			if (room.strategyVersion == 2 && c.wave == 6 && c.lane == Lane.EAST && c.big
+				&& !westFiveSplitHit && tick < c.born + 7
+				&& room.crabs.stream().anyMatch(child -> westFiveChildren.contains(child.key) && eligible(room, child, tick))) continue;
 			Weapon weapon = a.weapon == Weapon.SHADOW && (!room.shadowOpening || completed.contains(a.name)) ? Weapon.EYE : a.weapon;
 			// The original south pair shares one splash. Spend the otherwise idle
 			// two ticks before West11's opening on covering its other small too.
-			if (a.name.equals("South magic 11") && !completed.contains(a.name) && !rangerHasSouthEleven(room, tick)
+			if (room.strategyVersion == 1 && a.name.equals("South magic 11") && !completed.contains(a.name) && !rangerHasSouthEleven(room, tick)
 				&& room.crabs.stream().anyMatch(other -> other != c && other.wave == 11 && other.lane == Lane.SOUTH
 					&& !other.big && other.born == c.born && other.style == Style.MAGIC
 					&& other.point.distanceTo(c.point) <= 1 && other.hp > 0 && !other.dying && !other.nulled
@@ -1387,6 +1476,7 @@ public final class MageStrategy
 			if (c.wave == 19 && c.big && !opened.contains(c.key) && (c.lane == Lane.EAST || c.lane == Lane.SOUTH))
 				first = Math.max(first, c.born + 3);
 			int last = c.born + a.last;
+			if (room.strategyVersion == 2 && c.wave == 6 && c.big) first = Math.max(first, c.born + 7);
 			if (east13(c) && room.wave == 18)
 			{
 				int nineteen = spawn(room, 19, tick);
@@ -1396,6 +1486,22 @@ public final class MageStrategy
 		}
 	}
 
+	private void addSouthNineteenRecovery(Room room, int tick, Window next, Crab c, List<Candidate> candidates)
+	{
+		if (room.strategyVersion != 2 || room.wave < 21 || room.wave > 23 || !c.big
+			|| c.wave != 19 || c.lane != Lane.SOUTH || c.style != Style.MELEE || tick - c.born < 26) return;
+		if (room.crabs.stream().anyMatch(other -> south20(other) && other.hp > 0 && !other.dying
+			&& !other.nulled && !other.awaitingHit(tick) && !other.claimed(tick))) return;
+		// Reorder an ordinary split cast's cooldown movement, without starting
+		// a long ready chase or spending the next reserved barrage/Dinh request.
+		List<Candidate> recovery = new ArrayList<>();
+		Decision finish = new Decision(c, Weapon.SCYTHE, c.point, false, "South19 melee recovery",
+			"Finish the south19 survivor during its permanent melee phase");
+		add(recovery, room, next, finish, 27, tick, tick, c.born + 48);
+		for (Candidate option : recovery)
+			if (option.at <= Math.max(tick, room.ready) + 1) candidates.add(option);
+	}
+
 	private void addClearing(Room room, int tick, Window next, Crab c,
 		List<Candidate> candidates, List<Candidate> idleRange)
 	{
@@ -1403,6 +1509,16 @@ public final class MageStrategy
 		// Plan the assigned melee follow-up during its two-tick range phase,
 		// while attack cooldown can already cover movement. The first legal
 		// request remains age7; this candidate never attacks the range phase.
+		if (room.strategyVersion == 2 && south20(c) && c.style == Style.RANGE && age == 5
+			&& c.pendingDamage >= 0 && c.pendingDamage < c.hp && matchesNext(c, Style.RANGE, tick))
+		{
+			// The opening Eye's nonlethal remainder can use the brief ranged
+			// phase. A request at five is ready again for the normal age-seven
+			// Scythe if the native pipe roll does not finish it.
+			Decision ranged = new Decision(c, Weapon.PIPE, c.point, false, "South20 range recovery",
+				"Use the ranged phase before the reserved South20 melee follow-up");
+			add(candidates, room, next, ranged, 28 - age * 0.12, tick, c.born + 5, c.born + 5);
+		}
 		if (south20(c) && c.style == Style.RANGE && age >= 5 && age <= 6)
 		{
 			Decision followup = new Decision(c, Weapon.SCYTHE, c.point, false, null, "South20 melee follow-up");
@@ -1420,11 +1536,13 @@ public final class MageStrategy
 			add(idleRange, room, next, fallback, 1 - age / 6.0, tick, tick, tick);
 		}
 		boolean cooperate = cleanupCooperation(room, c);
+		boolean westFiveSplit = room.strategyVersion == 2 && !westFiveSplitHit && room.wave <= 6
+			&& westFiveChildren.contains(c.key);
 		if (c.big && !finishBig(c, room, tick) && !cooperate
-			|| c.style == Style.RANGE && (c.big || !c.partnerNulled) && !cooperate && !pillarEastBlocker(room, c, tick) && !(south20(c) && age >= 26)) return;
+			|| c.style == Style.RANGE && (c.big || !c.partnerNulled) && !cooperate && !westFiveSplit && !pillarEastBlocker(room, c, tick) && !(south20(c) && age >= 26)) return;
 		// Lane assignments own their opening offset and weapon. Generic cleanup
 		// must not bypass the rotation while that assignment is still pending.
-		if (!cooperate && ASSIGNMENTS.stream().anyMatch(a -> a.matches(c) && !completed.contains(a.name) && age <= a.last)) return;
+		if (!cooperate && assignments(room).stream().anyMatch(a -> a.matches(c) && !completed.contains(a.name) && age <= a.last)) return;
 		double score = (c.style == Style.MELEE ? 15 : c.style == Style.MAGIC ? 11 : 1) - age / 6.0;
 		if (c.big) score = 17 - age * 0.12;
 		// Preserve the named parent's finish priority after its opening window.
@@ -1577,7 +1695,7 @@ public final class MageStrategy
 				|| "West magic 14".equals(d.rule)) && launch + Weapon.EYE.cooldown + back > other.at) return false;
 			if (d.rule != null)
 			{
-				int last = ASSIGNMENTS.stream().filter(a -> a.name.equals(d.rule)).mapToInt(a -> c.born + a.last).min().orElse(c.born + 48);
+				int last = assignments(room).stream().filter(a -> a.name.equals(d.rule)).mapToInt(a -> c.born + a.last).min().orElse(c.born + 48);
 				if (launch + Weapon.EYE.cooldown + back + d.weapon.cooldown > last) return false;
 			}
 		}
@@ -1686,7 +1804,7 @@ public final class MageStrategy
 		{
 			if (!c.big || !spare && !c.partnerNulled || !eligible(room, c, tick)
 				|| protectedTarget(room, c, tick) || room.obstructed.contains(c.key)) continue;
-			if (ASSIGNMENTS.stream().anyMatch(a -> a.matches(c))) continue;
+			if (assignments(room).stream().anyMatch(a -> a.matches(c))) continue;
 			// Positive HP plus an observed low roll (or the partner's personal NULL) is
 			// evidence the assignment needs backup. Healthy, unserved parents stay closed.
 			if (!c.partnerNulled && c.hp >= 16 && !(c.claimedUntil > tick && c.pendingDamage >= 0)) continue;
@@ -1709,7 +1827,7 @@ public final class MageStrategy
 	// supplies its legal attacks and approaches to the sixteen-tick room model.
 	private enum Task
 	{
-		RESCUE_PARTNER, LAST_PARENT_ATTACKS, FINISH_PARENT, PILLAR_CONTACT, PROTECT_BEFORE_DINH, ASSIGNED_PARENT, TAKE_OVER_PARENT, LANE_MAGIC, BEFORE_ELEVEN_FINISH, BEFORE_ELEVEN, EARLY_FOLLOWUP, FRESH_SPLIT, CLEAR, WAIT_FOR_OPENING
+		RESCUE_PARTNER, LAST_PARENT_ATTACKS, FINISH_PARENT, PILLAR_CONTACT, PROTECT_BEFORE_DINH, ASSIGNED_PARENT, TAKE_OVER_PARENT, LANE_MAGIC, EAST_ELEVEN_MELEE, BEFORE_ELEVEN_FINISH, BEFORE_ELEVEN, EARLY_FOLLOWUP, FRESH_SPLIT, CLEAR, WAIT_FOR_OPENING
 	}
 
 	private Task task(Room room, int tick, Window next, Decision action, int first, int launch, Tile position)
@@ -1721,11 +1839,16 @@ public final class MageStrategy
 		if (crab.big && crab.wave == 19 && first > Math.max(tick, room.ready))
 			return Task.WAIT_FOR_OPENING;
 		if (cleanupRescue(room, crab)) return Task.RESCUE_PARTNER;
+		if ("South19 melee recovery".equals(action.rule)) return Task.FINISH_PARENT;
 		if ("Shared middle-room lane magic".equals(action.reason)) return Task.LANE_MAGIC;
+		if (eastElevenMelee(room, crab, tick) && action.weapon.style == Style.MELEE
+			&& launch <= Math.max(tick, room.ready) + 1) return Task.EAST_ELEVEN_MELEE;
 		if (pillarEastBlocker(room, crab, tick) && !transientTenPillarContact(room, crab, tick)
 			&& !room.obstructed.contains(crab.key)
 			&& (action.weapon.style == Style.MELEE ? clearMeleeContact(room, crab) : crab.distance(room.player) <= action.weapon.range))
 			return Task.PILLAR_CONTACT;
+		if (room.strategyVersion == 2 && crab.big && crab.wave == 6 && crab.lane == Lane.EAST)
+			return first > Math.max(tick, room.ready) ? Task.WAIT_FOR_OPENING : Task.ASSIGNED_PARENT;
 		if (east13(crab)) return Task.ASSIGNED_PARENT;
 		if (crab.big && crab.wave == 19 && room.wave == 19) return Task.ASSIGNED_PARENT;
 		if (room.wave >= 20 && assignedPostcapBig(crab))
@@ -1771,6 +1894,8 @@ public final class MageStrategy
 			if (crab.hp < 8 || opened.contains(crab.key)) return Task.EARLY_FOLLOWUP;
 			if (preTenMagic(room, crab, tick) && launch <= ready) return Task.FRESH_SPLIT;
 			int allowance = freshWaitUntil < 0 || tick < room.ready ? 2 : Math.max(0, freshWaitUntil - tick + 1);
+			if (room.strategyVersion == 2 && westFiveChildren.contains(crab.key) && !westFiveSplitHit
+				&& launch <= ready && room.wave <= 6) return Task.FRESH_SPLIT;
 			if (early && crab.style != Style.RANGE && launch <= ready + allowance)
 				return early && opened.contains(crab.key) ? Task.EARLY_FOLLOWUP : Task.FRESH_SPLIT;
 		}
@@ -1813,6 +1938,7 @@ public final class MageStrategy
 		int age = tick - c.born;
 		double value = candidate.roleValue - 6 * Math.max(0, candidate.at - Math.max(tick, room.ready));
 		if (c.partnerNulled && !c.big) value += 12;
+		if (room.strategyVersion == 2 && !westFiveSplitHit && westFiveChildren.contains(c.key)) value += 20;
 		if (room.wave == 19 && c.wave == 19 && c.lane == Lane.WEST && age >= 5 && age <= 7
 			&& c.claimedUntil <= tick && c.pendingDamage <= 0 && !opened.contains(c.key)) value += 3;
 		if (intent.matches(c.key, d.weapon, tick) && !west19Handoff(c, tick)
@@ -1883,6 +2009,7 @@ public final class MageStrategy
 				if (c.born == split.born && (c.point.equals(split.point) || c.point.equals(split.point.dx(1).dy(1))))
 				{
 					earlyChildren.add(c.key);
+					if (split.westFive) westFiveChildren.add(c.key);
 					if (split.southFour && c.born == tick) southFourChildren.add(c.key);
 				}
 		}
@@ -1942,14 +2069,18 @@ public final class MageStrategy
 
 	private Decision earlySplitAction(Room room, int tick, Window next, Candidate best, List<Candidate> candidates)
 	{
-		if (room.wave < 4 || room.wave > 10 || next != null || best != null &&
-			(best.decision.target.big || best.task == Task.LANE_MAGIC || best.decision.target.partnerNulled)) return null;
+		boolean beforeEastSix = room.strategyVersion == 2 && next != null && next.packet == Packet.EAST_6;
+		if (room.wave < 4 || room.wave > 10 || next != null && !beforeEastSix || best != null &&
+			(best.decision.target.big && !(beforeEastSix && best.task == Task.WAIT_FOR_OPENING)
+				|| best.task == Task.LANE_MAGIC || best.decision.target.partnerNulled)) return null;
 		if (best != null && best.decision.weapon == Weapon.EYE && preTenMagic(room, best.decision.target, tick)
 			&& best.at <= Math.max(tick, room.ready)) return null;
 		if (earlyPlan == null && tick < room.ready)
 		{
 			for (EarlySplit split : earlySplits.values())
 			{
+				if (beforeEastSix && Math.max(room.ready, split.born) + Math.max(Weapon.SCYTHE.cooldown,
+					(room.player.distanceTo(split.stage) + split.stage.distanceTo(next.packet.stage) + 1) / 2 + 1) > next.due) continue;
 				if (split.born < tick - 2 || split.born > room.ready + 2 || best != null &&
 					(opened.contains(best.decision.target.key) || best.decision.target.hp < 8 || best.decision.target.born >= split.born)
 					|| Math.max(0, (room.player.distanceTo(split.stage) + 1) / 2 - 1) > room.ready - tick + 2) continue;
@@ -1962,13 +2093,14 @@ public final class MageStrategy
 		List<Crab> children = new ArrayList<>();
 		for (Crab c : room.crabs)
 			if (!c.big && c.born == earlyPlan.born && earlyChildren.contains(c.key) && eligible(room, c, tick)
-				&& c.style != Style.RANGE) children.add(c);
+				&& (c.style != Style.RANGE || beforeEastSix && earlyPlan.westFive)) children.add(c);
 		if (tick >= earlyPlan.born && children.isEmpty()) { earlyPlan = null; return null; }
 		List<Candidate> shots = new ArrayList<>();
 		for (Candidate candidate : candidates)
 			if (children.contains(candidate.decision.target) && candidate.at <= Math.max(tick, room.ready) + 2
 				&& (candidate.decision.weapon == Weapon.EYE || candidate.decision.weapon == Weapon.SULPHUR
-					|| candidate.decision.weapon == Weapon.SCYTHE)) shots.add(candidate);
+					|| candidate.decision.weapon == Weapon.SCYTHE
+					|| beforeEastSix && earlyPlan.westFive && candidate.decision.weapon == Weapon.PIPE)) shots.add(candidate);
 		Candidate child = selectTask(room, tick, List.of(), shots);
 		if (child != null)
 		{
@@ -1980,7 +2112,7 @@ public final class MageStrategy
 				wait.approach = child.decision.target;
 				return wait;
 			}
-			return execute(room, tick, null, child);
+			return execute(room, tick, next, child);
 		}
 		if (tick >= room.ready && best != null && best.at <= tick)
 		{
@@ -1989,7 +2121,7 @@ public final class MageStrategy
 			if (wait == null) { earlyPlan = null; return null; }
 			return wait;
 		}
-		Decision stage = stage(children.isEmpty() ? Weapon.EYE : children.get(0).style == Style.MAGIC ? Weapon.EYE : Weapon.SULPHUR,
+		Decision stage = stage(children.isEmpty() ? Weapon.EYE : children.get(0).style == Style.MAGIC ? Weapon.EYE : children.get(0).style == Style.RANGE ? Weapon.PIPE : Weapon.SULPHUR,
 			earlyPlan.stage, "Approach observed early split entry");
 		if (!children.isEmpty()) stage.approach = children.get(0);
 		return stage;
@@ -2000,14 +2132,14 @@ public final class MageStrategy
 		Decision upcoming = prepareUpcomingMagicLane(room, tick, next, best);
 		if (upcoming != null) return upcoming;
 		Decision action = best.decision;
-		if (room.wave == 5 && tick < room.ready && room.ready - tick <= 3 && next == null
+		if (room.strategyVersion == 1 && room.wave == 5 && tick < room.ready && room.ready - tick <= 3 && next == null
 			&& spawn(room, 6, tick) == room.ready && action.rule == null && !action.target.big
 			&& action.target.hp >= 8 && !action.target.partnerNulled && !opened.contains(action.target.key))
 		{
 			west6PreparedAt = room.ready;
 			return stage(Weapon.EYE, tile(3290, 4249), "Prepare West magic 6 during cooldown");
 		}
-		Decision follow = followPreparedWest6(room, tick, best, next, candidates);
+		Decision follow = room.strategyVersion == 2 ? null : followPreparedWest6(room, tick, best, next, candidates);
 		if (follow != null) return follow;
 		return anticipateFresh(room, tick, best, next, candidates);
 	}
@@ -2020,7 +2152,7 @@ public final class MageStrategy
 			|| opened.contains(old.key) || old.distance(room.player) <= 2) return null;
 		int born = spawn(room, room.wave + 1, tick);
 		if (born <= tick || born > room.ready) return null;
-		for (Assignment assignment : ASSIGNMENTS)
+		for (Assignment assignment : assignments(room))
 		{
 			if (assignment.wave != room.wave + 1 || assignment.weapon != Weapon.EYE || assignment.big
 				|| (room.player.distanceTo(assignment.stage) + 1) / 2 > room.ready - tick) continue;
@@ -2325,6 +2457,10 @@ public final class MageStrategy
 
 	private Crab late22Anchor(Room room, int tick)
 	{
+		if (room.strategyVersion == 2)
+			return room.crabs.stream().filter(c -> c.wave == 22 && c.lane == Lane.EAST && c.big && c.fighting
+				&& eligible(room, c, tick) && matchesNext(c, Style.MELEE, tick))
+				.min(Comparator.comparingInt(c -> c.distance(room.player))).orElse(null);
 		if (dinh22DeferredUntil < 0) return null;
 		int launch = Math.max(tick + 1, room.ready);
 		Crab normal = reliable22Anchor(room, tick, launch, false);
@@ -2532,7 +2668,7 @@ public final class MageStrategy
 					if (contact != null) return stage(Weapon.DINH, contact, "Approach the south 26 Dinh contact");
 				}
 			}
-			if (next.packet == Packet.SOUTH_22 && dinh22DeferredUntil >= 0)
+			if (next.packet == Packet.SOUTH_22 && (room.strategyVersion == 2 || dinh22DeferredUntil >= 0))
 			{
 				Crab anchor = late22Anchor(room, tick);
 				if (anchor != null)
@@ -2588,7 +2724,7 @@ public final class MageStrategy
 					return stage(Weapon.SULPHUR, position, "Stage for South 12 split");
 			}
 		}
-		Assignment upcoming = ASSIGNMENTS.stream().filter(a -> a.wave == room.wave + 1)
+		Assignment upcoming = assignments(room).stream().filter(a -> a.wave == room.wave + 1)
 			.min(Comparator.comparingInt(a -> a.first)).orElse(null);
 		if (upcoming != null) return stage(upcoming.weapon, upcoming.stage, "Prepare " + upcoming.name);
 		return stage(Weapon.EYE, room.wave >= 29 ? tile(3297, 4249) : tile(3295, 4248),
@@ -2752,7 +2888,7 @@ public final class MageStrategy
 		int upcoming = room.wave + 1, born = spawn(room, upcoming, tick);
 		if (born >= tick && born <= horizon)
 		{
-			for (Assignment a : ASSIGNMENTS)
+			for (Assignment a : assignments(room))
 			{
 				if (a.wave != upcoming) continue;
 				Tile origin = a.lane == Lane.WEST ? tile(3281, a.big || a.slot == 'S' ? 4248 : 4249)
@@ -2837,13 +2973,13 @@ public final class MageStrategy
 
 	private Decision clearBeforeSouth29(Room room, int tick, Window next)
 	{
-		if (room.wave != 29 || next == null || next.packet != Packet.SOUTH_29
+		if (room.wave != 29 || next == null || (next.packet != Packet.SOUTH_29 && next.packet != Packet.SOUTH_29_DINH)
 			|| next.due != room.spawns[29] + 7 || tick >= next.due) return null;
 		Tile doorway = next.packet.stage;
 		int left = next.due - tick;
 		int travel = south29Return(room.player, doorway);
 		if (completed.contains("Small before south 29") && (travel >= left - 1 || room.ready >= next.due - 1))
-			return stage(Weapon.SCYTHE, south29Waypoint(room.player, doorway), "Return for the south 29 scythe");
+			return stage(next.packet.weapon, south29Waypoint(room.player, doorway), room.strategyVersion == 2 ? "Return for the south 29 doorway" : "Return for the south 29 scythe");
 		if (room.crabs.size() < 23 || tick < room.ready || travel + 1 > left || room.crabs.stream().anyMatch(
 			c -> c.wave != 29 && assignedPostcapBig(c) && eligible(room, c, tick))) return null;
 
@@ -2873,7 +3009,7 @@ public final class MageStrategy
 	private Decision east28AfterSweep(Room room, int tick, Window next)
 	{
 		if (south26Sweep < 0 || room.wave < 28 || room.wave > 29 || tick <= south26Sweep
-			|| tick > south26Sweep + Weapon.DINH.cooldown + 1 || next != null && next.packet != Packet.SOUTH_29) return null;
+			|| tick > south26Sweep + Weapon.DINH.cooldown + 1 || next != null && (next.packet != Packet.SOUTH_29 && next.packet != Packet.SOUTH_29_DINH)) return null;
 		int launch = Math.max(room.ready, tick);
 		int doorway = room.spawns[29] >= 0 ? room.spawns[29] + 7 : spawn(room, 29, tick) + 7;
 		if (launch + Weapon.SULPHUR.cooldown > doorway) return null;
@@ -2898,7 +3034,7 @@ public final class MageStrategy
 
 	private Decision prepareSouth29(Room room, Window next, int tick)
 	{
-		if (next == null || next.packet != Packet.SOUTH_29 || next.due != room.spawns[29] + 7
+		if (next == null || (next.packet != Packet.SOUTH_29 && next.packet != Packet.SOUTH_29_DINH) || next.due != room.spawns[29] + 7
 			|| tick < room.spawns[29] + 1 || tick >= next.due || Math.abs(room.player.getX() - next.packet.stage.getX()) < 2
 			|| room.player.getY() <= 4245) return null;
 		if (south29Return(room.player, next.packet.stage) < next.due - Math.max(tick, room.ready)
@@ -2990,7 +3126,7 @@ public final class MageStrategy
 				returnTravel++;
 			// A moving north-side filler can end a tile beyond its planned melee contact.
 			// Budget the extra return step before the south 29 doorway Scythe.
-			if (next != null && next.packet == Packet.SOUTH_29)
+			if (next != null && (next.packet == Packet.SOUTH_29 || next.packet == Packet.SOUTH_29_DINH))
 			{
 				returnTravel = Math.max(returnTravel, south29Return(position, next.packet.stage));
 				if (d.rule == null && d.weapon.style == Style.MELEE && position.getY() >= 4249) returnTravel++;
@@ -3010,6 +3146,8 @@ public final class MageStrategy
 	private boolean protectedTarget(Room room, Crab c, int tick)
 	{
 		if (west19CoveredByRanger(room, c, tick)) return true;
+		if (room.strategyVersion == 2 && c.big && c.wave == 29 && c.lane == Lane.SOUTH && insta29(room)
+			&& room.specialEnergy >= 500 && !completed.contains("29 south Dinh") && tick <= c.born + 8) return true;
 		if (c.wave == 26 && c.lane == Lane.SOUTH && c.big && room.wave < 29) return true;
 		if (c.wave == 12 && !c.big && (c.lane == Lane.EAST && !completed.contains("12 east scythe") && tick - c.born <= 9
 			|| c.lane == Lane.WEST && c.slot == 'S' && !completed.contains("12 west Dinh") && tick - c.born <= (scythe12 < 0 ? 15 : Math.min(17, scythe12 + 8 - c.born)))) return true;
@@ -3061,6 +3199,45 @@ public final class MageStrategy
 			|| c.wave == 15 && c.lane == Lane.EAST);
 	}
 
+	private static boolean v2RangerOwned(Room room, Crab c)
+	{
+		if (room.strategyVersion != 2 || c.partnerNulled) return false;
+		return c.wave == 6 && c.lane == Lane.WEST && !c.big
+			|| c.wave == 7 && c.lane == Lane.SOUTH && !c.big
+			|| c.wave == 11 && c.lane == Lane.WEST && c.big
+			|| c.wave == 24 && c.big && (c.lane == Lane.WEST || c.lane == Lane.SOUTH);
+	}
+
+	private static boolean insta29(Room room)
+	{
+		return room.strategyVersion == 2 && room.spawns[28] >= 0 && room.spawns[29] >= 0
+			&& room.spawns[29] - room.spawns[28] == WaveSchedule.delayAfter(28);
+	}
+
+	private static boolean ahead(Room room, int tick)
+	{
+		return room.crabs.stream().filter(c -> c.hp > 0 && !c.dying).count() <= 6
+			&& room.crabs.stream().noneMatch(c -> c.big && c.hp > 0 && !c.dying && !c.nulled
+				&& !c.awaitingHit(tick) && !c.claimed(tick) && !v2RangerOwned(room, c)
+				&& (c.wave == 4 || c.wave == 8 || c.wave == 19));
+	}
+
+	private Decision earlySeventeen(Room room, int tick, Window next, List<Candidate> ordinary)
+	{
+		if (room.strategyVersion != 2 || room.wave != 17 || room.spawns[17] < 0
+			|| tick - room.spawns[17] > 6 || tick < room.ready || !ahead(room, tick)
+			|| completed.contains("Early magic 17") || !ordinary.isEmpty()
+			|| next != null && tick + Weapon.EYE.cooldown > next.due) return null;
+		Crab target = room.crabs.stream().filter(c -> c.wave == 17 && c.big && eligible(room, c, tick)
+			&& !opened.contains(c.key) && matchesNext(c, Style.MAGIC, tick)
+			&& !room.obstructed.contains(c.key) && c.distance(room.player) <= Weapon.EYE.range
+			&& (c.lane == Lane.EAST && c.point.getX() >= 3302 || c.lane == Lane.WEST && c.point.getX() <= 3288
+				|| c.lane == Lane.SOUTH && c.point.getY() <= 4240))
+			.min(Comparator.comparingInt(c -> c.distance(room.player))).orElse(null);
+		return target == null ? null : new Decision(target, Weapon.EYE, room.player, false,
+			"Early magic 17", "One convenient lane cast while ahead");
+	}
+
 	private static boolean rangerOwned(Crab c)
 	{
 		// Ordinary ownership can yield when the partner can never damage this lifetime.
@@ -3072,10 +3249,33 @@ public final class MageStrategy
 			|| c.style == Style.RANGE && !(c.wave == 15 && c.lane == Lane.WEST && c.slot == 'S');
 	}
 
+	private static boolean eastElevenMelee(Room room, Crab c, int tick)
+	{
+		if (room.strategyVersion != 2 || room.wave < 11 || room.wave > 12 || room.spawns[11] < 0
+			|| c.big || c.style != Style.MELEE) return false;
+		if (c.lane == Lane.EAST && c.wave >= 11) return true;
+		// East-ten's real children retain SPLIT ownership, including a young pair
+		// born just before eleven. Their observed age and local position own this opening.
+		return c.lane == Lane.SPLIT && c.born <= tick && tick - c.born <= 6
+			&& c.point.getX() >= 3298 && c.point.getY() >= 4245 && c.point.getY() <= 4252;
+	}
+
 	private boolean guidanceDeferred(Room room, Crab c, int tick)
 	{
 		// Jordan never targets the original wave-1 melee, and leaves wave-3 lane melee for expiry.
 		if (!c.big && (c.wave == 1 || c.wave == 3) && c.lane != Lane.SPLIT && c.style == Style.MELEE) return true;
+		if (room.strategyVersion == 2)
+		{
+			if (c.big && c.wave == 17 && !opened.contains(c.key)) return true;
+			if (c.wave == 11 && c.lane == Lane.SOUTH && c.style == Style.MAGIC && !c.big)
+			{
+				if (!completed.contains("East barrage 11")) return true;
+				if (c.slot == 'E' && room.crabs.stream().anyMatch(west -> west.wave == 11 && west.lane == Lane.SOUTH
+					&& west.slot == 'W' && !west.big && eligible(room, west, tick))) return true;
+			}
+			if (!c.big && c.wave == 7 && c.lane == Lane.EAST && c.style == Style.MELEE
+				&& !ahead(room, tick)) return true;
+		}
 		if (east13(c) && !east13Window(room, c, tick)) return true;
 		// One south-11 Ayak precedes opening west-11, leaving that parent's
 		// children until the wave-13 admission. A NULL/claimed south can yield.
@@ -3114,6 +3314,9 @@ public final class MageStrategy
 
 	private boolean east13Window(Room room, Crab parent, int tick)
 	{
+		if (room.strategyVersion == 2 && room.wave >= 13 && room.wave < 17
+			&& !opened.contains(parent.key) && parent.hp == 16 && tick - parent.born < 35)
+			return ahead(room, tick) && parent.style == Style.MELEE && !room.obstructed.contains(parent.key);
 		if (room.wave < 15) return false;
 		int age = tick - parent.born;
 		boolean followup = opened.contains(parent.key) || parent.hp < 16;
@@ -3268,7 +3471,7 @@ public final class MageStrategy
 		// Bad damage, travel or a blocked packet must not abandon an unopened big.
 		if (assignedPostcapBig(c) && (c.wave != 23 || age >= 7)) return true;
 		if (south20(c) && age >= 7) return true;
-		if (opened.contains(c.key) && ASSIGNMENTS.stream().anyMatch(a -> a.big && a.matches(c))
+		if (opened.contains(c.key) && assignments(room).stream().anyMatch(a -> a.big && a.matches(c))
 			&& (room.wave < 21 || c.wave >= 20 || age < 26)) return true;
 		// Post-Dinh recovery: the east wave-22 fighting big, or west melee big,
 		// and a south wave-23 survivor after the ranger opening (including a zero hit). Never open generic magic bigs.

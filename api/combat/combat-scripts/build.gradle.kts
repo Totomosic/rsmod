@@ -65,7 +65,7 @@ tasks.register<Test>("simulateNylocas") {
     filter { includeTestsMatching("*NylocasSimulationTest") }
     systemProperty("junit.jupiter.extensions.autodetection.enabled", true)
     systemProperty("nylo.simulation", "true")
-    for (key in listOf("queuedDamageForecast", "maxHitDiagnostic", "trials", "seed", "maxTicks", "output", "trace", "prepot", "hitpoints", "utilities", "extraDinh25", "deferMageThrallRenewal", "serverBoosts")) {
+    for (key in listOf("strategy", "queuedDamageForecast", "maxHitDiagnostic", "trials", "seed", "maxTicks", "output", "trace", "prepot", "hitpoints", "utilities", "extraDinh25", "deferMageThrallRenewal", "serverBoosts")) {
         providers.gradleProperty("nylo.$key").orNull?.let { systemProperty("nylo.$key", it) }
     }
     outputs.upToDateWhen { false }

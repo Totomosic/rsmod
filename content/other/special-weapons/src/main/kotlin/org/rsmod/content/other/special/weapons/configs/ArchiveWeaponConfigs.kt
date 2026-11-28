@@ -5,8 +5,10 @@ import org.rsmod.api.config.refs.params
 import org.rsmod.api.config.refs.stats
 import org.rsmod.api.config.refs.synths
 import org.rsmod.api.type.builders.obj.ObjBuilder
+import org.rsmod.api.type.builders.proj.ProjAnimBuilder
 import org.rsmod.api.type.builders.varobjbit.VarObjBitBuilder
 import org.rsmod.api.type.refs.obj.ObjReferences
+import org.rsmod.api.type.refs.proj.ProjAnimReferences
 import org.rsmod.api.type.refs.seq.SeqReferences
 import org.rsmod.api.type.refs.spot.SpotanimReferences
 import org.rsmod.api.type.script.dsl.ObjPluginBuilder
@@ -48,6 +50,26 @@ internal object ArchiveWeaponSpots : SpotanimReferences() {
     val impact = find("sanguinesti_staff_impact")
 }
 
+internal object ArchiveWeaponProjs : ProjAnimReferences() {
+    val tome = find("zoryas_tome")
+}
+
+internal object ArchiveWeaponProjBuilds : ProjAnimBuilder() {
+    init {
+        build("zoryas_tome") {
+            startHeight = 172
+            endHeight = 124
+            delay = 31
+            angle = 16
+            lengthAdjustment = 5
+            progress = 64
+            // floor((36 + 5 * distance) / 30): one travel tick at 1-4, two at 5-8.
+            // As with Eye of Ayak, damage processing adds one queue tick.
+            stepMultiplier = 5
+        }
+    }
+}
+
 internal object ArchiveWeaponSynths {
     val cast = synths.shadow_cast
     val stab = SynthType(2549, "synth_2549")
@@ -74,7 +96,7 @@ internal object ArchiveWeaponBuilds : ObjBuilder() {
                 desc = "The book is weighed down by all the knowledge it contains."
                 weaponCategory = WeaponCategory.PoweredStaff.id
                 param[params.attackrate] = 3
-                param[params.attackrange] = 7
+                param[params.attackrange] = 6
                 param[params.statreq1_skill] = stats.magic
                 param[params.statreq1_level] = 85
                 param[params.attack_magic] = 45

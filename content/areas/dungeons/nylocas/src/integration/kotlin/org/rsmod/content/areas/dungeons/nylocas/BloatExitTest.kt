@@ -3,7 +3,9 @@ package org.rsmod.content.areas.dungeons.nylocas
 import jakarta.inject.Inject
 import org.junit.jupiter.api.Test
 import org.rsmod.api.config.refs.components
+import org.rsmod.api.config.refs.stats
 import org.rsmod.api.config.refs.interfaces
+import org.rsmod.api.player.stat.hitpoints
 import org.rsmod.api.registry.region.RegionRegistry
 import org.rsmod.api.repo.loc.LocRepository
 import org.rsmod.api.testing.GameTestState
@@ -47,13 +49,11 @@ class BloatExitTest {
             advance()
 
             player.opLoc1(west)
-            advance()
-            assertEquals(room.normal[BloatExitRoom.doorstep], player.coords)
-            deps.raid.start(player)
-            player.opLoc1(west)
             other.opLoc2(east)
             advance()
 
+            assertTrue(deps.raid.isStarted(player, room))
+            assertEquals(2, deps.raid.teamSize(room))
             for (member in listOf(player, other)) {
                 assertEquals(CoordGrid(3295, 4258, 0), deps.regions.normalizeCoords(member.coords))
                 assertEquals(room.uid, deps.regions[member.coords]?.uid)
@@ -82,7 +82,6 @@ class BloatExitTest {
             val room = checkNotNull(deps.exit.createRoom())
             player.telejump(room.normal[BloatExitRoom.doorstep])
             advance()
-            deps.raid.start(player)
             player.opLoc1(passage(room, deps, 4447))
             advance(ticks = 8)
             assertEquals(0, deps.npcs.count())
@@ -100,6 +99,42 @@ class BloatExitTest {
             assertEquals(0, deps.npcs.count())
             advance()
             assertEquals(3, deps.npcs.count())
+        }
+
+
+    @Test
+    fun GameTestState.`host passage starts saved options once and guests wait for the host`() =
+        runInjectedGameTest(Dependencies::class, null, BloatExit::class, TheatreRaid::class) { deps ->
+            val room = checkNotNull(deps.exit.createRoom())
+            player.telejump(room.normal[BloatExitRoom.doorstep])
+            deps.raid.createLobby(player, room)
+            val guest = registerPlayer(coords = room.normal[CoordGrid(3322, 4448, 0)])
+            val options = TheatreRaidOptions(21, NyloMaxHit.SlowWeapons, true, true)
+            deps.raid.configureLobby(player, options)
+            deps.raid.configureLobby(guest, TheatreRaidOptions(31))
+            advance()
+            guest.opLoc2(passage(room, deps, 4448))
+            advance()
+            assertFalse(deps.raid.isStarted(player, room))
+            assertEquals(CoordGrid(3322, 4448, 0), deps.regions.normalizeCoords(guest.coords))
+            player.opLoc1(passage(room, deps, 4447))
+            advance()
+            assertTrue(deps.raid.isStarted(player, room))
+            assertEquals(options, deps.raid.options(room))
+            assertEquals(250, player.hitpoints)
+            assertEquals(250, guest.hitpoints)
+            // Crossing again must neither restart the raid nor reapply starting HP.
+            player.setCurrentLevel(stats.hitpoints, 100)
+            deps.raid.configureLobby(player, TheatreRaidOptions(31))
+            player.telejump(room.normal[BloatExitRoom.doorstep])
+            advance()
+            player.opLoc1(passage(room, deps, 4447))
+            guest.opLoc2(passage(room, deps, 4448))
+            advance()
+            assertEquals(100, player.hitpoints)
+            assertEquals(options, deps.raid.options(room))
+            assertTrue(deps.raid.isStarted(guest, room))
+            assertEquals(CoordGrid(3295, 4258, 0), deps.regions.normalizeCoords(guest.coords))
         }
 
     @Test

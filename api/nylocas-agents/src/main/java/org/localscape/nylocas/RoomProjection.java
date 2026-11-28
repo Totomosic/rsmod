@@ -63,10 +63,10 @@ final class RoomProjection
 	private static final class Actor
 	{
 		final Role role;
-		int x, y, ready, launches, destX, destY;
+		int x, y, ready, launches, destX, destY, tomeCharges;
 		Crab target;
 		Strike strike;
-		boolean special;
+		boolean special, empowered;
 		Actor(Role role, Tile position, int ready)
 		{
 			this.role = role; this.x = position.getX(); this.y = position.getY(); this.ready = ready;
@@ -102,6 +102,7 @@ final class RoomProjection
 	{
 		this.room = room; this.scenario = scenario; tick = room.now; specialEnergy = room.specialEnergy;
 		self = new Actor(room.role, room.player, room.ready);
+		if (room.role == Role.RANGER) self.tomeCharges = room.rangerTomeCharges;
 		partner = room.partner == null ? null : new Actor(room.role == Role.RANGER ? Role.MAGE : Role.RANGER,
 			room.partner, room.partnerReady);
 		used = new boolean[room.reservations.size()];
@@ -189,7 +190,7 @@ final class RoomProjection
 		{
 			if (c.born != spawns[opening.wave] || !matches(opening, c) || !canTarget(self, c)) continue;
 			Tile firing = AttackTiming.attackTile(opening.stage, new Tile(c.x, c.y, opening.stage.getPlane()),
-				c.big, opening.strike.range);
+				c.big, range(self, opening.strike));
 			self.aim(firing.getX(), firing.getY());
 			self.target = c;
 			self.strike = opening.strike;
@@ -319,8 +320,8 @@ final class RoomProjection
 			if (!canTarget(actor, c) || packet != null && packet.wave >= 0 && matches(packet, c)) continue;
 			Strike strike = ordinaryWeapon(actor, c);
 			if (strike == null) continue;
-			int aimX = clamp(actor.x, c.x - strike.range, c.x + (c.big ? 1 : 0) + strike.range);
-			int aimY = clamp(actor.y, c.y - strike.range, c.y + (c.big ? 1 : 0) + strike.range);
+			int aimX = clamp(actor.x, c.x - range(actor, strike), c.x + (c.big ? 1 : 0) + range(actor, strike));
+			int aimY = clamp(actor.y, c.y - range(actor, strike), c.y + (c.big ? 1 : 0) + range(actor, strike));
 			aimX = clamp(aimX, 3290, 3301); aimY = clamp(aimY, 4243, 4254);
 			int distance = c.distance(actor.x, actor.y);
 			int travel = (Math.max(Math.abs(aimX - actor.x), Math.abs(aimY - actor.y)) + 1) / 2;
@@ -328,7 +329,7 @@ final class RoomProjection
 			if (packet != null)
 			{
 				int back = (Math.max(Math.abs(aimX - packet.stage.getX()), Math.abs(aimY - packet.stage.getY())) + 1) / 2;
-				if (at + Math.max(strike.cooldown, back) > due(packet)) continue;
+				if (at + Math.max(cooldown(actor, strike), back) > due(packet)) continue;
 			}
 			boolean rescue = actor == self ? c.partnerNull : c.ownNull;
 			boolean ownStyle = actor.role == Role.RANGER ? c.style == 1 : c.style != 1;
@@ -372,7 +373,7 @@ final class RoomProjection
 		if (c.wave == 1 && c.lane == 2 && c.style == 0 || c.wave == 3 && c.lane == 0 && c.style == 0) return null;
 		boolean rescue = actor == self ? c.partnerNull : c.ownNull;
 		boolean required = actor.role == Role.MAGE && c.big && (c.lane == 1 && (c.wave == 20 || c.wave == 23 || c.wave == 29)
-			|| c.wave == 24 || c.lane == 0 && (c.wave == 25 || c.wave == 26) || c.wave == 30 && c.lane == 2);
+			|| c.wave == 24 && (!room.rangerStrategyTwo || c.lane == 2) || c.lane == 0 && (c.wave == 25 || c.wave == 26) || c.wave == 30 && c.lane == 2);
 		if (outcome.wave == 31 && !required && !WaveSchedule.freshForCleanup(spawns[29], c.wave, c.born)) return null;
 		if (c.big)
 		{
@@ -384,8 +385,14 @@ final class RoomProjection
 					for (Crab small : crabs)
 						if (small.wave == 15 && small.lane == 2 && !small.big && small.hp > small.pending) return null;
 			}
-			if (!rescue && (BIG_OWNERS[c.wave][c.lane] & (actor.role == Role.RANGER ? RANGER : MAGE)) == 0) return null;
-			if (c.wave == 11 && c.lane == 0 && outcome.wave < 12) return null;
+			int owners = BIG_OWNERS[c.wave][c.lane];
+			if (room.rangerStrategyTwo)
+			{
+				if (c.wave == 6 && c.lane == 2) owners = MAGE;
+				if (c.wave == 11 && c.lane == 0 || c.wave == 24 && c.lane != 2) owners = RANGER;
+			}
+			if (!rescue && (owners & (actor.role == Role.RANGER ? RANGER : MAGE)) == 0) return null;
+			if (!room.rangerStrategyTwo && c.wave == 11 && c.lane == 0 && outcome.wave < 12) return null;
 		}
 		if (actor.role == Role.RANGER && c.wave == 12 && !c.big && age <= 17 &&
 			(c.lane == 2 || c.lane == 0 && c.slot == 'S')) return null;
@@ -427,6 +434,30 @@ final class RoomProjection
 		return packet.due + (actual >= 0 ? actual : nextWave) - packet.predictedBirth;
 	}
 
+	static int flight(Strike strike, int distance, boolean strategyTwo)
+	{
+		// Request tick, native travel and the damage-queue tick are separate clocks.
+		if (strategyTwo && strike == Strike.PIPE) return distance >= 6 ? 4 : 3;
+		if (strategyTwo && strike == Strike.EYE) return distance >= 5 ? 4 : 3;
+		return strike.flight(distance);
+	}
+
+	static int tomeMaxHit(int ordinary, boolean empowered, boolean special)
+	{
+		return ordinary * (10 + (empowered ? 6 : 0) + (special ? 6 : 0)) / 10;
+	}
+
+	private int range(Actor actor, Strike strike)
+	{
+		return room.rangerStrategyTwo && actor.role == Role.RANGER && strike == Strike.PIPE ? 6 : strike.range;
+	}
+
+	private int cooldown(Actor actor, Strike strike)
+	{
+		return room.rangerStrategyTwo && actor.role == Role.RANGER && strike == Strike.EYE && actor.tomeCharges > 0
+			? 2 : strike.cooldown;
+	}
+
 	private void execute(Actor actor)
 	{
 		actor.move();
@@ -437,14 +468,17 @@ final class RoomProjection
 		int px = actor.x, py = actor.y;
 		if (c.x < 3290) px--; else if (c.x > 3301) px++; else if (c.y < 4243) py--;
 		int distance = c.distance(px, py);
-		if (distance > actor.strike.range) return;
+		if (distance > range(actor, actor.strike)) return;
 		Strike strike = actor.strike;
 		if (actor.special)
 		{
 			if (specialEnergy < 500) return;
 			specialEnergy -= 500;
 		}
-		actor.ready = tick + strike.cooldown;
+		actor.empowered = room.rangerStrategyTwo && actor.role == Role.RANGER && strike == Strike.EYE && actor.tomeCharges > 0;
+		actor.ready = tick + cooldown(actor, strike);
+		if (room.rangerStrategyTwo && actor.role == Role.RANGER && strike == Strike.EYE && actor.tomeCharges > 0)
+			actor.tomeCharges--;
 		actor.launches++;
 		if (actor == self)
 			for (int i = 0; i < used.length; i++)
@@ -453,7 +487,7 @@ final class RoomProjection
 				if (!used[i] && Math.abs(tick - due(r)) <= 2 && r.strike == strike && matches(r, c))
 				{ used[i] = true; break; }
 			}
-		int when = tick + strike.flight(distance);
+		int when = tick + flight(strike, distance, room.rangerStrategyTwo && actor.role == Role.RANGER);
 		launch(actor, c, when, 0);
 		if (strike == Strike.SCYTHE)
 		{
@@ -516,8 +550,13 @@ final class RoomProjection
 			case CLAWS: max = actor.special ? 54 : 31; break;
 			default: max = 44;
 		}
+		if (room.rangerStrategyTwo && actor.role == Role.RANGER && strike == Strike.EYE)
+			max = tomeMaxHit(max, actor.empowered, actor.special);
 		int salt = (mage ? 729 : 197) + actor.launches * 43 + victim * 11;
-		queueDamage(target, when, roll(max, salt));
+		int damage = roll(max, salt);
+		queueDamage(target, when, damage);
+		if (room.rangerStrategyTwo && actor.role == Role.RANGER && strike == Strike.EYE && actor.special && damage > 0)
+			actor.tomeCharges = Math.min(5, actor.tomeCharges + 3);
 		if (strike == Strike.SULPHUR || strike == Strike.SCYTHE && target.big ||
 			strike == Strike.DINH && actor.special && victim == 0)
 		{

@@ -7,6 +7,7 @@ import com.google.inject.Provides
 import com.google.inject.Scopes
 import jakarta.inject.Inject
 import kotlin.reflect.KClass
+import net.rsprot.protocol.game.outgoing.zone.payload.MapProjAnimV2
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -36,6 +37,7 @@ import org.rsmod.api.inv.HeldUOpScript
 import org.rsmod.api.player.bonus.WornBonuses
 import org.rsmod.api.player.vars.VarPlayerIntMapSetter
 import org.rsmod.api.random.GameRandom
+import org.rsmod.api.registry.zone.ZoneUpdateMap
 import org.rsmod.api.specials.SpecialAttack
 import org.rsmod.api.specials.SpecialAttackRegistry
 import org.rsmod.api.testing.GameTestState
@@ -46,6 +48,7 @@ import org.rsmod.api.weapons.WeaponModule
 import org.rsmod.api.weapons.WeaponRegistry
 import org.rsmod.api.weapons.attack
 import org.rsmod.content.other.special.weapons.configs.ArchiveWeaponObjs as items
+import org.rsmod.content.other.special.weapons.configs.special_weapon_objs
 import org.rsmod.content.other.special.weapons.magic.ZoryasTomeBuff
 import org.rsmod.content.other.special.weapons.melee.ObligatorWeapons
 import org.rsmod.content.other.special.weapons.scripts.charge.UnlimitedWeaponCharges
@@ -59,9 +62,48 @@ import org.rsmod.game.type.obj.ObjTypeList
 import org.rsmod.game.type.obj.Wearpos
 import org.rsmod.game.type.util.ParamMapBuilder
 import org.rsmod.map.CoordGrid
+import org.rsmod.map.zone.ZoneKey
 import org.rsmod.plugin.scripts.PluginScript
 
 class ArchiveWeaponsTest {
+    @ParameterizedTest
+    @CsvSource("1, 1", "2, 1", "3, 1", "4, 1", "5, 2", "6, 2", "7, 2", "8, 2")
+    fun `tome projectiles take one tick through four tiles and two ticks beyond`(
+        distance: Int,
+        travelTicks: Int,
+        state: GameTestState,
+    ) {
+        for (mode in listOf("normal", "special", "empowered")) state.runArchive { d ->
+            val npc = dummy()
+            equip(items.zoryas_tome_uncharged)
+            player.placeAt(npc.coords.translateZ(-distance))
+            if (mode == "empowered") d.buff.update(player, 3)
+            random.next = 0
+            random.then = 5
+            cast(d, npc, special = mode == "special")
+            val projectile =
+                checkNotNull(d.zoneUpdates[ZoneKey.from(player.coords)])
+                    .filterIsInstance<MapProjAnimV2>()
+                    .single()
+            assertEquals(travelTicks, projectile.endTime / 30)
+            assertTrue(projectile.startTime < projectile.endTime)
+            advance(ticks = travelTicks)
+            assertEquals(1000, npc.hitpoints)
+            advance()
+            assertEquals(995, npc.hitpoints)
+        }
+    }
+
+    @Test
+    fun GameTestState.`both tome forms have the same range as Eye of Ayak`() = runArchive { d ->
+        val eyeRange = d.types[special_weapon_objs.eye_of_ayak].param(params.attackrange)
+        assertEquals(6, eyeRange)
+        for (tome in listOf(items.zoryas_tome, items.zoryas_tome_uncharged)) {
+            assertEquals(eyeRange, d.types[tome].param(params.attackrange))
+            assertEquals(AttackStyle.LongrangeMagic, d.styles.resolve(d.types[tome], 3))
+        }
+    }
+
     @ParameterizedTest
     @CsvSource("85, 20", "99, 26", "102, 27")
     fun `tome uses current magic and its innate fifteen percent damage`(
@@ -91,7 +133,7 @@ class ArchiveWeaponsTest {
             cast(d, npc, special = true)
             assertEquals(3, d.buff.count(player))
             assertEquals(41, player.vars[varps.com_maxhit])
-            assertEquals(2, player.actionDelay - player.currentMapClock)
+            assertEquals(3, player.actionDelay - player.currentMapClock)
             for (left in 2 downTo 0) {
                 random.next = 0
                 random.then = 5
@@ -151,7 +193,10 @@ class ArchiveWeaponsTest {
             val npc = dummy()
             equip(items.zoryas_tome_uncharged)
             val tome = player.worn[3]
-            d.buff.update(player, 3)
+            random.next = 0
+            random.then = 5
+            cast(d, npc, special = true)
+            player.clearInteraction()
             player.worn[3] = InvObj(objs.dragon_longsword)
             advance(ticks = 49)
             assertEquals(3, d.buff.count(player))
@@ -164,6 +209,29 @@ class ArchiveWeaponsTest {
             assertEquals(2, d.buff.count(player))
             advance()
             assertEquals(0, d.buff.count(player))
+        }
+
+    @Test
+    fun GameTestState.`unused special attacks expire fifty ticks after casting while switched`() =
+        runArchive { d ->
+            val npc = dummy()
+            equip(items.zoryas_tome)
+            random.next = 0
+            random.then = 5
+            cast(d, npc, special = true)
+            player.clearInteraction()
+            advance(ticks = 25)
+            equip(objs.dragon_longsword)
+            advance(ticks = 24)
+            assertEquals(3, d.buff.count(player))
+            advance()
+            equip(items.zoryas_tome)
+            assertEquals(0, d.buff.count(player))
+            random.next = 0
+            random.then = 5
+            cast(d, npc)
+            assertEquals(3, player.actionDelay - player.currentMapClock)
+            assertEquals(26, player.vars[varps.com_maxhit])
         }
 
     @Test
@@ -542,6 +610,7 @@ class ArchiveWeaponsTest {
         val styles: AttackStyles,
         val speeds: WeaponSpeeds,
         val accuracy: AccuracyFormulae,
+        val zoneUpdates: ZoneUpdateMap,
     )
 
     private class TestModule(private val damage: GameRandom?) : AbstractModule() {

@@ -1,6 +1,7 @@
 package org.rsmod.content.other.nylocas.bots
 
 import org.localscape.nylocas.mage.MageStrategy
+import org.localscape.nylocas.ranger.RangerStrategy
 import org.rsmod.api.config.refs.objs
 import org.rsmod.api.config.refs.timers
 import org.rsmod.api.config.refs.varbits
@@ -75,11 +76,20 @@ class NylocasBotUtilities(
         room.deathChargeStacks = player.vars[death_charge_varps.stacks]
         room.deathChargeExpiry =
             maxOf(0, tick + player.vars[death_charge_varps.expiry] - clock.cycle)
-        val nextRegen = specialRegenClock()
-        room.specialRegenAt = if (nextRegen >= 0) tick + nextRegen - clock.cycle else -1
-        room.specialRegenInterval =
-            if (player.worn[Wearpos.Ring.slot].isType(objs.lightbearer)) 25 else 50
+        room.specialRegenAt = specialRegenTick(tick)
+        room.specialRegenInterval = specialRegenInterval()
     }
+
+    fun observeRangerBudget(room: RangerStrategy.Room, tick: Int) =
+        room.observeSpecialRegen(specialRegenTick(tick), specialRegenInterval())
+
+    private fun specialRegenTick(tick: Int): Int {
+        val next = specialRegenClock()
+        return if (next >= 0) tick + next - clock.cycle else -1
+    }
+
+    private fun specialRegenInterval(): Int =
+        if (player.worn[Wearpos.Ring.slot].isType(objs.lightbearer)) 25 else 50
 
     /** Pay the native Spellbook Swap stall before crossing the entrance. */
     fun prepareEntry(): Boolean {
@@ -261,3 +271,7 @@ class NylocasBotUtilities(
 
     private fun book(): Int = player.vars[varbits.spellbook]
 }
+
+// Older policy snapshots can replay their original special-attack decisions.
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun RangerStrategy.Room.observeSpecialRegen(next: Int, interval: Int) = Unit

@@ -52,7 +52,7 @@ constructor(
         process()
         lobbies[region.uid] = Lobby(region, player)
         player.restoreResources()
-        player.mes("Lobby created. Friends can join using your name. Click Start raid when ready.")
+        player.mes("Lobby created. Friends can join using your name. Enter the Bloat passage when ready to start.")
     }
 
     fun joinLobby(player: Player, hostName: String): CoordGrid? {
@@ -80,7 +80,7 @@ constructor(
             return null
         }
         player.restoreResources()
-        player.mes("Joined the lobby. Wait for the host to click Start raid.")
+        player.mes("Joined the lobby. Wait for the host to enter the Bloat passage.")
         return lobby.region.normal[BloatExitRoom.doorstep]
     }
 
@@ -99,6 +99,19 @@ constructor(
             return
         }
         start(player, options)
+    }
+
+    /** Panel edits are lobby settings; guests and already-started raids cannot change them. */
+    fun configureLobby(player: Player, options: TheatreRaidOptions) {
+        val region = regions[player.coords] ?: return
+        val lobby = lobbies[region.uid] ?: return
+        if (lobby.host !== player || region.uid in raids) return
+        lobby.options = options
+    }
+
+    fun startFromPassage(player: Player) {
+        val lobby = regions[player.coords]?.let { lobbies[it.uid] }
+        start(player, lobby?.options ?: TheatreRaidOptions())
     }
 
     override fun ScriptContext.startup() {
@@ -359,6 +372,7 @@ constructor(
     }
 
     private class Lobby(val region: Region, val host: Player) {
+        var options = TheatreRaidOptions()
         val companions = mutableListOf<Player>()
         val readyCompanions = mutableSetOf<Player>()
         var spectator: Player? = null

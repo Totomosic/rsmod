@@ -62,6 +62,7 @@ constructor(
     private val features: NylocasBotFeatures,
 ) : PluginScript() {
     private val sessions = mutableMapOf<Player, Session>()
+    private var nextIndicatorSession = 0L
     private val raid: TheatreRaid
         get() = deps.raid
 
@@ -70,14 +71,33 @@ constructor(
             desc = "Add a Nylocas partner or spectate two bots in your solo Theatre lobby"
             modLevel = null
             cheat {
-                if (args.size != 1 || args.single() !in setOf("range", "mage", "spectate")) {
+                val role = args.firstOrNull()
+                val strategy = args.getOrElse(1) { "1" }
+                if (
+                    role == null || role !in setOf("range", "mage", "spectate") ||
+                        args.size > 2 || strategy !in setOf("1", "2")
+                ) {
                     player.mes(
-                        "Use ::nylobot range, ::nylobot mage or ::nylobot spectate before starting your solo Theatre lobby."
+                        "Use ::nylobot range, ::nylobot mage or ::nylobot spectate. Add 1 or 2 to select the strategy."
                     )
-                } else add(player, args.single())
+                } else add(player, role, strategy.toInt())
             }
         }
         onEvent<GameLifecycle.StartCycle> { process() }
+        onEvent<GameLifecycle.LateCycle> {
+            for (session in sessions.values) {
+                if (!invalid(session)) {
+                    session.deathIndicators.publish(
+                        session.host,
+                        session.partners.map { it.bot }.toSet(),
+                        session.region,
+                        deps.npcs,
+                        deps.players,
+                        deps.regions,
+                    )
+                }
+            }
+        }
         onEvent<GameLifecycle.EndCycle> {
             for (session in sessions.values.toList()) {
                 session.partners.forEach { it.client.finishCycle() }
@@ -102,8 +122,8 @@ constructor(
 
     fun companions(host: Player): List<Player> = sessions[host]?.partners?.map { it.bot }.orEmpty()
 
-    fun add(host: Player, role: String): Player? {
-        if (role !in setOf("range", "mage", "spectate")) return null
+    fun add(host: Player, role: String, strategy: Int = 1): Player? {
+        if (role !in setOf("range", "mage", "spectate") || strategy !in 1..2) return null
         if (host in sessions) {
             host.mes("You already have Nylocas bots in your lobby.")
             return null
@@ -125,7 +145,7 @@ constructor(
                 }
                 partners.add(createBot(host, botRole, slot))
             }
-            val session = Session(host, room, partners, spectating)
+            val session = Session(host, room, partners, spectating, strategy, ++nextIndicatorSession)
             session.entryReady = !features.utilitiesEnabled
             if (spectating) {
                 raid.reserveSpectatorLobby(host, partners.map { it.bot }, session.entryReady)
@@ -135,9 +155,9 @@ constructor(
             sessions[host] = session
             host.mes(
                 if (spectating)
-                    "Range and mage bots joined. Start the raid and pass the Bloat exit; stay outside the Nylocas barrier to watch."
+                    "Range and mage bots joined with strategy $strategy. Start the raid, pass the Bloat exit and stay outside the Nylocas barrier to watch."
                 else
-                    "${partners.single().bot.displayName} joined as your $role partner. Start the raid and enter normally."
+                    "${partners.single().bot.displayName} joined as your $role partner with strategy $strategy. Start the raid and enter normally."
             )
             return partners.first().bot
         } catch (error: Exception) {
@@ -253,6 +273,7 @@ constructor(
                         s.region,
                         s.partners.map { it.role }.toSet(),
                         utilitiesEnabled = features.utilitiesEnabled,
+                        strategy = s.strategy,
                     )
                     .also { s.controller = it }
             }
@@ -390,7 +411,10 @@ constructor(
         val region: Region,
         val partners: List<Partner>,
         val spectating: Boolean,
+        val strategy: Int,
+        indicatorSession: Long,
     ) {
+        val deathIndicators = NylocasBotDeathIndicators(indicatorSession)
         var tick = 0
         var controller: NylocasBotController? = null
         var stopping = false

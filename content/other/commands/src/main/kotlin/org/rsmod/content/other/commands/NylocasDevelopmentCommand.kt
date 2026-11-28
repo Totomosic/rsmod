@@ -64,6 +64,16 @@ constructor(
             modLevel = null
         }
         onCommand(
+            "theatreoptions",
+            "Set your lobby options before entering the Bloat passage",
+            {
+                val options = raidOptions(this) ?: return@onCommand
+                raid.configureLobby(player, options)
+            },
+        ) {
+            modLevel = null
+        }
+        onCommand(
             "theatrestart",
             "Start your Theatre lobby",
             {

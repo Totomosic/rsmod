@@ -69,6 +69,36 @@ import org.rsmod.plugin.scripts.PluginScript
 
 class ToxicBlowpipeTest {
     @ParameterizedTest
+    @CsvSource("1, 1", "2, 1", "3, 1", "4, 1", "5, 1", "6, 2", "7, 2", "8, 2")
+    fun `ascension and toxic blowpipe projectiles share the five tile delay boundary`(
+        distance: Int,
+        travelTicks: Int,
+        state: GameTestState,
+    ) {
+        for (pipe in
+            listOf(objs.toxic_blowpipe, objs.blazing_blowpipe, objs.blazing_blowpipe_uncharged)) {
+            state.runBlowpipeTest { deps ->
+                val npc = spawnDummy()
+                player.placeAt(npc.coords.translateZ(-distance))
+                equip(pipe = pipe)
+                rollShot(damage = 7)
+                shoot(deps, npc, RangedAttackStyle.Longrange)
+                val projectile =
+                    checkNotNull(deps.zoneUpdates[ZoneKey.from(player.coords)])
+                        .filterIsInstance<MapProjAnimV2>()
+                        .single()
+                assertEquals(travelTicks, projectile.endTime / 30)
+                assertTrue(projectile.startTime < projectile.endTime)
+                assertEquals(travelTicks + 1, npc.pendingHits().single().second)
+                advance(ticks = travelTicks)
+                assertEquals(200, npc.hitpoints)
+                advance()
+                assertEquals(193, npc.hitpoints)
+            }
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource(
         "1000, 500, 10, true",
         "500, 0, 10, true",

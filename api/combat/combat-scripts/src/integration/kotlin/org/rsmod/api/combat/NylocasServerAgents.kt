@@ -23,6 +23,7 @@ internal class NylocasServerAgents(
     rangerPlayer: Player,
     magePlayer: Player,
     region: Region,
+    strategy: Int,
 ) :
     NylocasBotController(
         SimulationInputs(scope),
@@ -31,6 +32,7 @@ internal class NylocasServerAgents(
         magePlayer,
         region,
         utilitiesEnabled = java.lang.Boolean.getBoolean("nylo.utilities"),
+        strategy = strategy,
     ) {
     init {
         scope.eventBus.subscribeUnbound(NpcHitEvents.Applied::class.java) { onHit(this) }

@@ -58,6 +58,30 @@ class NylocasDevelopmentCommandTest {
     )
 
     @Test
+    fun GameTestState.`saved options wait for passage entry and only the host can edit them`() =
+        runInjectedGameTest(
+            Dependencies::class,
+            module(),
+            NylocasDevelopmentCommand::class,
+            TheatreRaid::class,
+        ) { deps ->
+            player.modLevel = deps.modLevels[modlevels.player]
+            deps.handler.handle(player, ClientCheat("theatrecreate"))
+            advance()
+            val room = checkNotNull(deps.regions[player.coords])
+            val guest = registerPlayer(coords = player.coords)
+            deps.handler.handle(player, ClientCheat("theatreoptions 21 maxhit-slow hp250 zeal"))
+            deps.handler.handle(player, ClientCheat("theatreoptions 32"))
+            deps.handler.handle(guest, ClientCheat("theatreoptions 31"))
+            assertFalse(deps.raid.isStarted(player, room))
+            deps.raid.startFromPassage(player)
+            val expected = TheatreRaidOptions(21, NyloMaxHit.SlowWeapons, true, true)
+            assertEquals(expected, deps.raid.options(room))
+            deps.handler.handle(player, ClientCheat("theatreoptions 1"))
+            assertEquals(expected, deps.raid.options(room))
+        }
+
+    @Test
     fun GameTestState.`raid options validate exclusive modes and set party current HP once`() =
         runInjectedGameTest(
             Dependencies::class,

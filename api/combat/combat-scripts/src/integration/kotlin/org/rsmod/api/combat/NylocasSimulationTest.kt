@@ -69,6 +69,8 @@ import org.rsmod.plugin.scripts.PluginScript
 class NylocasSimulationTest {
     @Test
     fun runTrials(state: GameTestState) {
+        val strategy = System.getProperty("nylo.strategy", "1").toInt()
+        require(strategy in 1..2)
         val trials = System.getProperty("nylo.trials", "100").toInt()
         val seed = System.getProperty("nylo.seed", "1").toLong()
         val maxTicks = System.getProperty("nylo.maxTicks", "2000").toInt()
@@ -81,7 +83,7 @@ class NylocasSimulationTest {
         output.toAbsolutePath().parent.let(Files::createDirectories)
         Files.newBufferedWriter(output).use { writer ->
             writer.appendLine(
-                "trial,seed,status,ticks,ranger_attacks,mage_attacks,ranger_idle_ticks,mage_idle_ticks,ranger_ready_idle_ticks,mage_ready_idle_ticks,same_tick_double_ups,overlapping_primary_flights,shared_targets,positive_damage_rolls,ranger_thrall_impacts,mage_thrall_impacts,ranger_thrall_damage,mage_thrall_damage,pre_cap_stalls,post_cap_stalls,pre_29_stalls,wave_29_stalls,stalls_by_last_spawned_wave,ranger_final_hp,mage_final_hp,ranger_final_energy,mage_final_energy,ranger_food_remaining,mage_food_remaining,ranger_final_magic,mage_final_magic,wall_seconds"
+                "trial,seed,status,ticks,ranger_attacks,mage_attacks,ranger_idle_ticks,mage_idle_ticks,ranger_ready_idle_ticks,mage_ready_idle_ticks,same_tick_double_ups,overlapping_primary_flights,shared_targets,positive_damage_rolls,ranger_thrall_impacts,mage_thrall_impacts,ranger_thrall_damage,mage_thrall_damage,pre_cap_stalls,post_cap_stalls,pre_29_stalls,wave_29_stalls,stalls_by_last_spawned_wave,ranger_final_hp,mage_final_hp,ranger_final_energy,mage_final_energy,ranger_food_remaining,mage_food_remaining,ranger_final_magic,mage_final_magic,wall_seconds,strategy"
             )
             repeat(trials) { trial ->
                 val started = System.nanoTime()
@@ -239,7 +241,7 @@ class NylocasSimulationTest {
                     }
                     val provisionedAgents =
                         if (utilitiesEnabled) {
-                            NylocasServerAgents(this, deps, player, magePlayer, room).also { agents
+                            NylocasServerAgents(this, deps, player, magePlayer, room, strategy).also { agents
                                 ->
                                 var preparationTicks = 0
                                 while (
@@ -266,7 +268,7 @@ class NylocasSimulationTest {
                     }
                     val agents =
                         provisionedAgents
-                            ?: NylocasServerAgents(this, deps, player, magePlayer, room)
+                            ?: NylocasServerAgents(this, deps, player, magePlayer, room, strategy)
                     val stalls = NylocasSimulationStalls()
                     eventBus.subscribeUnbound(GameLifecycle.EndCycle::class.java) {
                         client.filterIsInstance<MessageGame>().forEach {
@@ -332,6 +334,7 @@ class NylocasSimulationTest {
                                 player.stats[stats.magic],
                                 magePlayer.stats[stats.magic],
                                 elapsed,
+                                strategy,
                             )
                             .joinToString(",")
                     )
