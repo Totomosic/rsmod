@@ -258,6 +258,7 @@ public final class MageStrategy
 	private int eastBarrage11Tick = -1;
 	private int westDinh12Tick = -1, east24ScytheTick = -1;
 	private boolean south11GroundPrepared;
+	private boolean eastThirtySeen, eastThirtyDead, postEastThirtyMagic, earlyCleanupHandoff;
 	private int staged22ContactKey = -1, staged22ContactAt = -1, unsafe22ContactAt = -1;
 	private static final class EarlySplit
 	{
@@ -288,6 +289,7 @@ public final class MageStrategy
 		earlySplits.clear(); earlyChildren.clear(); southFourChildren.clear(); earlyPlan = null; southFourPacketAt = -1;
 		westDinh12Tick = east24ScytheTick = -1;
 		south11GroundPrepared = false;
+		eastThirtySeen = eastThirtyDead = postEastThirtyMagic = earlyCleanupHandoff = false;
 		staged22ContactKey = staged22ContactAt = unsafe22ContactAt = -1;
 		opened.clear();
 		intent.clear();
@@ -305,6 +307,7 @@ public final class MageStrategy
 	public void attacked(Decision decision, int observationTick, int requestTick)
 	{
 		intent.clear();
+		if (eastThirtyDead && decision.weapon.style == Style.MAGIC) postEastThirtyMagic = true;
 		if (westFiveChildren.contains(decision.target.key)) westFiveSplitHit = true;
 		if (earlyChildren.contains(decision.target.key)) earlyPlan = null;
 		if ("South4 red intercept".equals(decision.rule)) southFourPacketAt = requestTick;
@@ -684,7 +687,7 @@ public final class MageStrategy
 
 	private Decision cleanupSweep(Room room, int tick)
 	{
-		if (room.wave != 31 || room.specialEnergy < 500) return null;
+		if (room.wave != 31 || room.specialEnergy < 500 || cleanupMagicPhase(room, tick)) return null;
 		if (room.crabs.stream().anyMatch(c -> assignedPostcapBig(c) && c.hp > 0 && eligible(room, c, tick))) return null;
 		int launch = Math.max(tick, room.ready), budget = 2 * (launch - tick + (launch == tick ? 1 : 0));
 		Map<Tile, Integer> routes = cleanupRoutes(room.player);
@@ -871,6 +874,7 @@ public final class MageStrategy
 
 	private Decision finishSeparateMelee(Room room, int tick, Decision normal)
 	{
+		if (cleanupMagicPhase(room, tick) && normal.weapon.style == Style.MAGIC) return normal;
 		if (room.wave != 31 || room.spawns[31] < 0 || tick < room.spawns[31] + 9 || normal.rule != null || normal.special
 			|| normal.target != null && normal.weapon != Weapon.SULPHUR) return normal;
 		CleanupMelee plan = CleanupMelee.choose(RoomPlanner.mage(room, tick));
@@ -911,6 +915,7 @@ public final class MageStrategy
 
 	public Decision decide(Room room, int tick)
 	{
+		observeCleanupPhase(room, tick);
 		if (tick == staged22ContactAt && room.spawns[22] >= 0 && tick == room.spawns[22] + 15
 			&& room.wave < 24 && tick >= room.ready && room.specialEnergy >= 500
 			&& !completed.contains("22 south Dinh") && dinh22DeferredUntil >= 0)
@@ -1905,6 +1910,7 @@ public final class MageStrategy
 	private Candidate selectTask(Room room, int tick, List<Window> windows, List<Candidate> candidates)
 	{
 		if (candidates.isEmpty()) return null;
+		candidates = cleanupChoices(room, tick, candidates);
 		Task active = Task.WAIT_FOR_OPENING;
 		for (Candidate candidate : candidates)
 		{
@@ -1928,6 +1934,136 @@ public final class MageStrategy
 				candidate.at, candidate.position, d.special, preference(room, tick, candidate));
 		}
 		return planner.choose();
+	}
+
+	private void observeCleanupPhase(Room room, int tick)
+	{
+		if (room.strategyVersion != 2 || room.wave < 30) return;
+		Crab east = room.crabs.stream().filter(c -> c.big && c.wave == 30 && c.lane == Lane.EAST)
+			.findFirst().orElse(null);
+		if (east != null)
+		{
+			eastThirtySeen = true;
+			// A lethal projectile still owns its flight; the short magic phase
+			// begins with the observed death, including a human partner's kill.
+			if (east.hp <= 0 || east.dying) eastThirtyDead = true;
+		}
+		else if (eastThirtySeen || room.spawns[30] >= 0 && tick > room.spawns[30])
+			eastThirtyDead = true;
+	}
+
+	private boolean cleanupMagicPhase(Room room, int tick)
+	{
+		return room.strategyVersion == 2 && room.wave >= 30 && eastThirtyDead && !earlyCleanupHandoff
+			&& cleanupMagicBeforeExpiry(room, Math.max(tick, room.ready));
+	}
+
+	private static boolean cleanupMagicBeforeExpiry(Room room, int at)
+	{
+		int birth = room.spawns[28];
+		if (birth < 0)
+			birth = room.crabs.stream().filter(c -> c.wave == 28 && c.lane != Lane.SPLIT)
+				.mapToInt(c -> c.born).min().orElse(-1);
+		// Native small expiry starts at age51, one tick before removal. Use
+		// the actual wave clock even if every wave28 small was killed early.
+		// Without an observed clock, continue useful melee instead of waiting.
+		return birth >= 0 && at < birth + 51;
+	}
+
+	private List<Candidate> cleanupChoices(Room room, int tick, List<Candidate> candidates)
+	{
+		if (room.strategyVersion != 2 || room.wave < 30) return candidates;
+		// Reserve the final two Sulphur cycles for a competing melee backlog.
+		// Earlier cleanup keeps its ordinary magic phase, including during30.
+		if (room.wave == 31 && cleanupMagicPhase(room, tick)
+			&& !cleanupMagicBeforeExpiry(room, Math.max(tick, room.ready) + 8))
+		{
+			Set<Integer> melees = new HashSet<>(), mages = new HashSet<>();
+			for (Candidate candidate : candidates)
+			{
+				Crab c = candidate.decision.target;
+				if (c.big || !freshCleanup(room, c)) continue;
+				if (candidate.decision.weapon.style == Style.MELEE) melees.add(c.key);
+				else if (candidate.decision.weapon.style == Style.MAGIC && cleanupMagicBeforeExpiry(room, candidate.at))
+					mages.add(c.key);
+			}
+			// Keep one confirmed post-East30 cast when magic is available. A gap
+			// before31 may clear melee now without abandoning its upcoming magic.
+			if (melees.size() >= 2 && mages.size() <= 1
+				&& (postEastThirtyMagic || mages.isEmpty() && room.wave == 31)) earlyCleanupHandoff = true;
+		}
+		// Required lane rotations and their nonlethal recoveries remain ahead
+		// of ordinary cleanup, including East31's short magic window.
+		List<Candidate> required = new ArrayList<>();
+		for (Candidate candidate : candidates)
+		{
+			Decision d = candidate.decision;
+			if ("East magic 31".equals(d.rule) || d.target.big && assignedPostcapBig(d.target)) required.add(candidate);
+		}
+		if (!required.isEmpty()) return required;
+		List<Candidate> route = singleMeleeMagicRoute(room, tick, candidates);
+		if (!route.isEmpty()) candidates = route;
+		boolean magicPhase = cleanupMagicPhase(room, tick) && candidates.stream().anyMatch(c ->
+			c.decision.weapon.style == Style.MAGIC && cleanupMagicBeforeExpiry(room, c.at));
+		int order = candidates.stream().mapToInt(c -> cleanupOrder(c.decision.weapon.style, magicPhase)).min().getAsInt();
+		List<Candidate> preferred = new ArrayList<>();
+		// An absent, NULL, covered or unreachable preferred style never blocks
+		// useful work in the other style. Colour is the legal attack at launch,
+		// including a lane flicker, rather than just its current observation.
+		for (Candidate candidate : candidates)
+			if (cleanupOrder(candidate.decision.weapon.style, magicPhase) == order) preferred.add(candidate);
+		if (preferred.stream().allMatch(c -> c.decision.weapon.style == Style.MAGIC))
+		{
+			int earliest = preferred.stream().mapToInt(c -> c.at).min().orElse(tick);
+			preferred.removeIf(c -> c.at != earliest);
+			// Share the room's southern half with the ranger's northern preference.
+			// Keep normal value/flight planning among equally available southern mages.
+			if (preferred.stream().anyMatch(c -> c.decision.target.point.getY() <= 4248))
+				preferred.removeIf(c -> c.decision.target.point.getY() > 4248);
+		}
+		return preferred;
+	}
+
+	private List<Candidate> singleMeleeMagicRoute(Room room, int tick, List<Candidate> candidates)
+	{
+		List<Candidate> magic = new ArrayList<>();
+		if (room.wave != 31 || cleanupMagicPhase(room, tick)) return magic;
+		Crab last = null;
+		for (Crab c : room.crabs)
+		{
+			if (!freshCleanup(room, c)) continue;
+			// A dying parent still has children to release. Unknown/nonlethal
+			// flights and personal NULL do not make another living red disappear.
+			if (c.big) return magic;
+			if (c.hp <= 0 || c.dying || c.style != Style.MELEE
+				|| c.pendingDamage >= 0 && c.pendingDamage >= c.hp) continue;
+			if (last != null) return magic;
+			last = c;
+		}
+		if (last == null || last.distance(room.player) <= 1) return magic;
+		int contact = Integer.MAX_VALUE;
+		for (Candidate candidate : candidates)
+			if (candidate.decision.target == last && candidate.decision.weapon.style == Style.MELEE)
+				contact = Math.min(contact, candidate.at);
+		if (contact == Integer.MAX_VALUE) return magic;
+		int ready = Math.max(tick, room.ready);
+		// A ready cast saves travel even if running melee could launch this cycle.
+		// During cooldown that movement is free; magic must launch before contact.
+		for (Candidate candidate : candidates)
+		{
+			Decision d = candidate.decision;
+			if (d.target.big || d.rule != null || d.weapon.style != Style.MAGIC || candidate.at > ready
+				|| tick < room.ready && candidate.at >= contact || room.obstructed.contains(d.target.key)
+				|| AttackTiming.distance(room.player, d.target.positionAt(tick, candidate.at + 1), false) > d.weapon.range) continue;
+			magic.add(candidate);
+		}
+		return magic;
+	}
+
+	private static int cleanupOrder(Style style, boolean magicPhase)
+	{
+		if (style == Style.RANGE) return 2;
+		return style == (magicPhase ? Style.MAGIC : Style.MELEE) ? 0 : 1;
 	}
 
 	private double preference(Room room, int tick, Candidate candidate)

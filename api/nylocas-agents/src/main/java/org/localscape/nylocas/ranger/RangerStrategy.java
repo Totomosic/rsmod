@@ -393,6 +393,8 @@ public final class RangerStrategy
 
 	private Decision finishSeparateMelee(Room room, int tick, Decision normal)
 	{
+		if (strategyTwoCleanup(room) && normal.weapon != Weapon.SULPHUR
+			&& (normal.target != null || normal.approach != null)) return normal;
 		if (room.wave != 31 || room.spawns[31] < 0 || tick < room.spawns[31] + 9 || normal.rule != null || normal.special
 			|| normal.target != null && normal.weapon != Weapon.SULPHUR) return normal;
 		CleanupMelee plan = CleanupMelee.choose(RoomPlanner.ranger(room, tick));
@@ -609,7 +611,8 @@ public final class RangerStrategy
 			return staging(room, null, "Cross east after the west bow");
 		Decision westFiveStage = openingWestFiveStage(room, tick);
 		if (westFiveStage != null) return westFiveStage;
-		if (room.wave == 31 && finalPacketFinished(room, tick)) room.cleanup = true;
+		if (room.strategyTwo() && room.wave >= 30) room.cleanup = finalPacketFinished(room, tick);
+		else if (room.wave == 31 && finalPacketFinished(room, tick)) room.cleanup = true;
 		Decision changed = room.strategyTwo() ? strategyTwoPriority(room, tick) : null;
 		if (changed != null) return changed;
 		Decision sparePipe = spareWaveTenPipe(room, tick);
@@ -674,7 +677,8 @@ public final class RangerStrategy
 					&& c.point.distanceTo(crab.point) <= 1);
 				if (cluster >= 2 && age < 18 && !savedSplash) { weapon = Weapon.CHIN; score += (int) cluster * 180; }
 			}
-			else if (crab.big && (recoverEast14 || assignedBig(crab, room, age)))
+			else if (crab.big && (recoverEast14 || assignedBig(crab, room, age)
+				|| strategyTwoCleanup(room) && crab.style != Style.MELEE))
 			{
 				weapon = crab.style == Style.RANGE ? Weapon.PIPE : crab.style == Style.MAGIC ? Weapon.EYE
 					: crab.wave == 6 || room.wave == 20 && crab.wave == 20 && crab.lane == Lane.WEST
@@ -789,7 +793,7 @@ public final class RangerStrategy
 					rule == null ? null : rule.name, "Partner NULL cleanup rescue");
 				add(candidates, room, next, rescue, 25000 - age * 40, tick, crab.born + 48);
 			}
-			prioritizeCleanupRescue(candidates, room);
+			if (!strategyTwoCleanup(room)) prioritizeCleanupRescue(candidates, room);
 		}
 
 		if (candidates.isEmpty() && (room.wave == 27 || room.wave == 28))
@@ -1558,6 +1562,20 @@ public final class RangerStrategy
 	private Candidate choosePostCapTask(Room room, int tick, Reservation next, List<Candidate> choices)
 	{
 		if (choices.isEmpty()) return null;
+		if (strategyTwoCleanup(room))
+		{
+			// The ranger finishes its own colour before sharing the remaining magic.
+			// Apply this before launch time, so walking to a ranger remains its duty.
+			int style = choices.stream().mapToInt(c -> cleanupStyle(c.decision.weapon.style)).min().getAsInt();
+			choices.removeIf(c -> cleanupStyle(c.decision.weapon.style) != style);
+			int earliest = choices.stream().mapToInt(c -> c.at).min().getAsInt();
+			choices.removeIf(c -> c.at != earliest);
+			// North is a preference among equally serviceable magic, never a reason
+			// to wait while a south target can already be attacked.
+			if (style == 1 && choices.stream().anyMatch(c -> c.decision.target.point.getY() > CENTER.getY()))
+				choices.removeIf(c -> c.decision.target.point.getY() <= CENTER.getY());
+			return plan(room, tick, next, choices);
+		}
 		preferTransitionLane(choices);
 		int earliest = choices.stream().mapToInt(c -> c.at).min().getAsInt();
 		choices.removeIf(c -> c.at != earliest);
@@ -1572,6 +1590,16 @@ public final class RangerStrategy
 		Task selected = active;
 		choices.removeIf(c -> postCapTask(room, c, freshRange) != selected);
 		return plan(room, tick, next, choices);
+	}
+
+	private static boolean strategyTwoCleanup(Room room)
+	{
+		return room.strategyTwo() && room.wave >= 30 && room.cleanup;
+	}
+
+	private static int cleanupStyle(Style style)
+	{
+		return style == Style.RANGE ? 0 : style == Style.MAGIC ? 1 : 2;
 	}
 
 	Candidate plan(Room room, int tick, Reservation next, List<Candidate> choices)
