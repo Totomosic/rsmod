@@ -120,7 +120,8 @@ class NylocasDeathTimingReviewTest {
                 damages.map { damage -> damage.coerceAtMost(remaining).also { remaining -= it } }
             assertEquals(expectedImpacts, impacts)
             assertTrue(lethalTick >= 0)
-            val expectedRemoval = ordinaryRemoval - if (accelerated) 1 else 0
+            val canShorten = size == NylocasSize.Small || moving
+            val expectedRemoval = ordinaryRemoval - if (accelerated && canShorten) 1 else 0
             assertEquals(expectedRemoval, removalTick - lethalTick)
             assertEquals(expectedRemoval - animationLength, animationTick - lethalTick)
             assertEquals(animationLength, removalTick - animationTick)
@@ -193,7 +194,7 @@ class NylocasDeathTimingReviewTest {
         "Small, true, false, 2",
         "Small, true, true, 1",
         "Big, false, false, 7",
-        "Big, false, true, 5",
+        "Big, false, true, 6",
         "Big, true, false, 6",
         "Big, true, true, 6",
     )

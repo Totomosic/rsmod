@@ -48,11 +48,11 @@ class NylocasDeathsTest {
         "Small, true, false, 2",
         "Small, true, true, 1",
         "Big, false, false, 6",
-        "Big, false, true, 5",
+        "Big, false, true, 6",
         "Big, true, false, 7",
         "Big, true, true, 6",
     )
-    fun `extra hitsplat removes a killed nylo exactly one tick sooner`(
+    fun `extra hitsplat respects the removal timing for each size and movement state`(
         size: NylocasSize,
         moving: Boolean,
         overkill: Boolean,

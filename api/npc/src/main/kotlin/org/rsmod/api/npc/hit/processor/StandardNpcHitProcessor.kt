@@ -92,7 +92,7 @@ constructor(private val playerList: PlayerList, private val eventBus: EventBus) 
         death.accelerated = true
         if (death.animationStarted) {
             // Keep the running death coroutine and advance its existing deadline once.
-            delay = maxOf(currentMapClock, delay - 1)
+            delay = maxOf(currentMapClock, death.earliestRemovalCycle, delay - 1)
         }
     }
 

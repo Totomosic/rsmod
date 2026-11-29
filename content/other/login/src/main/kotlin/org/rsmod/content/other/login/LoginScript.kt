@@ -1,5 +1,6 @@
 package org.rsmod.content.other.login
 
+import com.github.michaelbull.logging.InlineLogger
 import jakarta.inject.Inject
 import net.rsprot.protocol.game.outgoing.misc.client.HideLocOps
 import net.rsprot.protocol.game.outgoing.misc.client.HideNpcOps
@@ -56,12 +57,23 @@ constructor(
     private val invisibleLevels: InvisibleLevels,
     private val players: PlayerList,
 ) : PluginScript() {
+    private val logger = InlineLogger()
     private val transmitVars by lazy { transmitVars() }
 
     private var Player.chatboxUnlocked: Boolean by boolVarBit(varbits.has_displayname_transmitter)
     private var Player.hideRoofs by boolVarBit(varbits.option_hide_rooftops)
 
     override fun ScriptContext.startup() {
+        onEvent<SessionStateEvent.Login> {
+            logger.info {
+                "Player ${player.displayName} logged in. Players online ${players.count()}."
+            }
+        }
+        onEvent<SessionStateEvent.Delete> {
+            logger.info {
+                "Player ${player.displayName} logged out. Players online ${players.count()}."
+            }
+        }
         onEvent<SessionStateEvent.EngineLogin>(0L) { player.engineLogin() }
         onEvent<GameLifecycle.StartCycle> { maintainCombatBoosts() }
         onEvent<GameLifecycle.LateCycle> { maintainCombatBoosts() }

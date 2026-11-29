@@ -158,8 +158,13 @@ public suspend fun StandardNpcAccess.death(
         }
     }
 
+    val death = npc.deathState
+    if (death != null) {
+        val wait = death.earliestRemovalCycle - animationTicks - mapClock
+        if (wait > 0) delay(wait)
+        death.animationStarted = true
+    }
     anim(animation)
-    npc.deathState?.animationStarted = true
     delay(animationTicks)
 
     npc.deathState = null

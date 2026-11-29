@@ -1017,7 +1017,7 @@ final class RangerPreCapPlanner
 		if (lethal == null) return -1;
 		Tile impact = position(parent, tick, tick + lethal.delay);
 		boolean lane = impact.getX() < 3290 || impact.getX() > 3301 || impact.getY() < 4243;
-		return tick + lethal.delay + (lane ? 7 : 6) - (lethal.anotherPositiveSplat ? 1 : 0);
+		return tick + lethal.delay + AttackTiming.removalDelay(true, lane, lethal.anotherPositiveSplat);
 	}
 
 	private boolean budgetedWest19Followup(Candidate shot, Room room, int tick)

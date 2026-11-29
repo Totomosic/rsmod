@@ -159,7 +159,9 @@ class NylocasOverkillTest {
                         Triple(lethalTick + delay - 1, actual, thrall)
                     }
             assertEquals(expectedHits, impacts)
-            assertEquals(ordinaryRemoval - if (accelerated) 1 else 0, removalTick - lethalTick)
+            val canShorten = size == NylocasSize.Small || moving
+            val expectedRemoval = ordinaryRemoval - if (accelerated && canShorten) 1 else 0
+            assertEquals(expectedRemoval, removalTick - lethalTick)
             assertEquals(listOf(8005), animations)
         }
 

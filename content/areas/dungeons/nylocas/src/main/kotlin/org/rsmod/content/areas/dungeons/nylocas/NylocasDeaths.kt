@@ -27,6 +27,9 @@ constructor(
     }
 
     private suspend fun StandardNpcAccess.die(size: NylocasSize) {
+        if (size == NylocasSize.Big) {
+            npc.deathState?.let { it.earliestRemovalCycle = it.queuedCycle + 6 }
+        }
         // Style swaps are visual transmogs: the original NPC type can have a
         // different style. Select both parts of the death from the visible form.
         val style =

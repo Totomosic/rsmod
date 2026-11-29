@@ -66,7 +66,13 @@ public final class AttackTiming
 		}
 	}
 
-	/** First known lethal bucket and whether a later positive splat shortens its death animation. */
+	public static int removalDelay(boolean big, boolean moving, boolean extraPositiveSplat)
+	{
+		if (big) return moving && !extraPositiveSplat ? 7 : 6;
+		return extraPositiveSplat ? 1 : 2;
+	}
+
+	/** First known lethal bucket and whether it contains another positive splat after the lethal one. */
 	public static LethalImpact lethalImpact(int hp, int[] totals, int[] lastPositive)
 	{
 		if (hp <= 0 || totals == null) return null;

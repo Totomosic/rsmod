@@ -11,4 +11,6 @@ dependencies {
     implementation(projects.api.scriptAdvanced)
     integrationImplementation(projects.api.gameProcess)
     integrationImplementation(projects.api.statsPlugin)
+    integrationImplementation(projects.api.registry)
+    integrationImplementation(libs.logback.classic)
 }

@@ -229,10 +229,10 @@ final class RoomProjection
 			if (damage > 0 && c.hp == 0)
 			{
 				c.killedAt = tick;
-				c.removeAt = tick + (c.big ? (c.inLane() ? 7 : 6) : 2);
+				c.removeAt = tick + AttackTiming.removalDelay(c.big, c.inLane(), false);
 			}
 			else if (hit.damage > 0 && c.killedAt == tick)
-				c.removeAt = tick + (c.big ? (c.inLane() ? 6 : 5) : 1);
+				c.removeAt = tick + AttackTiming.removalDelay(c.big, c.inLane(), true);
 			flights.remove(i);
 		}
 		for (int i = 0, originals = crabs.size(); i < originals; i++)

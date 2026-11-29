@@ -1227,7 +1227,7 @@ public final class MageStrategy
 				removal = c.born + (c.big ? 55 : 52);
 				AttackTiming.LethalImpact impact = AttackTiming.lethalImpact(c.hp, c.incomingHits, c.lastPositiveSplat);
 				if (impact != null)
-					removal = Math.min(removal, tick + impact.delay + (c.big ? 6 : 2) - (impact.anotherPositiveSplat ? 1 : 0));
+					removal = Math.min(removal, tick + impact.delay + AttackTiming.removalDelay(c.big, false, impact.anotherPositiveSplat));
 			}
 			if (removal >= tick && removal <= check) population += c.big ? 1 : -1;
 		}
