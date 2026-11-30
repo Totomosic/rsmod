@@ -60,6 +60,56 @@ import org.rsmod.map.CoordGrid
 import org.rsmod.plugin.scripts.PluginScript
 
 class NylocasBotServiceTest {
+    @Test
+    fun GameTestState.`guide command works without a bot and clears on exit and off`() =
+        runInjectedGameTest(Dependencies::class, TestModule, NylocasBotService::class, TheatreRaid::class) { deps ->
+            val room = createRegion(NylocasRoom.template)
+            player.modLevel = deps.mods[modlevels.player]
+            player.telejump(room.normal[CoordGrid(3295, 4258)])
+            deps.raid.createLobby(player, room)
+            deps.raid.startLobby(player)
+            deps.handlers.handle(player, ClientCheat("nyloguide range 2"))
+            player.telejump(room.normal[CoordGrid(3295, 4248)])
+            player.setVarBit(tob_varbits.progress_type, 2)
+            player.setVarBit(tob_varbits.progress_value, 31)
+            val target = spawnNpc(room.normal[CoordGrid(3295, 4249)], npcTypes[nylocas_npcs.small_ranged])
+            val client = player.client as CaptureClient
+            fun messages() = client.filterIsInstance<MessageGame>().map { it.message }
+            client.clearOutgoing()
+            eventBus.publish(GameLifecycle.StartCycle)
+            eventBus.publish(GameLifecycle.LateCycle)
+            assertTrue(messages().any { it.startsWith("localscape:nyloguide:0:2:") && ":28688:" in it })
+            assertTrue(deps.service.companions(player).isEmpty())
+            assertTrue(player.inv.isEmpty())
+            assertTrue(player.worn.isEmpty())
+
+            // The launch's own update must already show the following weapon and target.
+            val next = spawnNpc(room.normal[CoordGrid(3296, 4249)], npcTypes[nylocas_npcs.small_magic])
+            player.worn[3] = InvObj(checkNotNull(objTypes[28688]))
+            client.clearOutgoing()
+            eventBus.publish(GameLifecycle.StartCycle)
+            eventBus.publish(PlayerAttackTarget(player, target))
+            target.queueHit(player, 2, HitType.Ranged, target.hitpoints, NpcHitModifier { })
+            eventBus.publish(GameLifecycle.LateCycle)
+            val preview = messages().single { it.startsWith("localscape:nyloguide:0:2:") }
+            assertTrue(preview.startsWith("localscape:nyloguide:0:2:${next.slotId}:")) { preview }
+            assertTrue(":34725:" in preview)
+            assertEquals("0", preview.split(':')[14])
+
+            client.clearOutgoing()
+            player.telejump(room.normal[CoordGrid(3295, 4258)])
+            eventBus.publish(GameLifecycle.StartCycle)
+            eventBus.publish(GameLifecycle.LateCycle)
+            assertTrue("localscape:nyloguide:clear" in messages())
+
+            deps.handlers.handle(player, ClientCheat("nyloguide off"))
+            client.clearOutgoing()
+            player.telejump(room.normal[CoordGrid(3295, 4248)])
+            eventBus.publish(GameLifecycle.StartCycle)
+            eventBus.publish(GameLifecycle.LateCycle)
+            assertTrue(messages().none { it.startsWith("localscape:nyloguide:") })
+        }
+
     class VisibilityDependencies
     @Inject
     constructor(val game: Dependencies, val network: NetworkService<Player>)

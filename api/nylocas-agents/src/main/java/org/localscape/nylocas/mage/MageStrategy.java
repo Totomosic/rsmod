@@ -913,8 +913,13 @@ public final class MageStrategy
 		return shot;
 	}
 
+	private Crab plannedAttackTarget;
+	private Weapon plannedAttackWeapon;
+
 	public Decision decide(Room room, int tick)
 	{
+		plannedAttackTarget = null;
+		plannedAttackWeapon = null;
 		observeCleanupPhase(room, tick);
 		if (tick == staged22ContactAt && room.spawns[22] >= 0 && tick == room.spawns[22] + 15
 			&& room.wave < 24 && tick >= room.ready && room.specialEnergy >= 500
@@ -1046,6 +1051,13 @@ public final class MageStrategy
 		}
 		if (bodies > 10 || reds < (primary.big ? 2 : 3) || blues >= reds) return null;
 		return new Decision(primary, Weapon.DINH, room.player, true, "Mid-room Dinh", "Sweep around the planned mid-room melee");
+	}
+
+	/** Read-only target for the guide, including attacks prepared during a weapon cooldown. */
+	public Crab plannedTarget(Room room, Decision decision, int tick)
+	{
+		return decision.target != null ? decision.target : decision.approach != null ? decision.approach
+			: plannedAttackWeapon == decision.weapon ? plannedAttackTarget : null;
 	}
 
 	private Decision decideNext(Room room, int tick)
@@ -2322,6 +2334,8 @@ public final class MageStrategy
 	private Decision execute(Room room, int tick, Window next, Candidate best)
 	{
 		Decision action = best.decision;
+		plannedAttackTarget = action.target;
+		plannedAttackWeapon = action.weapon;
 		intent.select(action.target.key, action.weapon, tick);
 		if ("Shared middle-room lane magic".equals(action.reason))
 			return best.at > tick ? stage(Weapon.EYE, best.position, "Stage shared middle-room Eye during cooldown")
@@ -2794,6 +2808,8 @@ public final class MageStrategy
 		intent.clear();
 		if (next != null)
 		{
+			plannedAttackTarget = packetTarget(room, next, tick);
+			plannedAttackWeapon = next.packet.weapon;
 			if (next.packet == Packet.SOUTH_26 && room.wave >= 28 && next.due - tick <= 3)
 			{
 				for (Crab c : room.crabs)

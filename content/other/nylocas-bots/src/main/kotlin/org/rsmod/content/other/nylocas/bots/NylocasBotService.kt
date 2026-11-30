@@ -62,11 +62,23 @@ constructor(
     private val features: NylocasBotFeatures,
 ) : PluginScript() {
     private val sessions = mutableMapOf<Player, Session>()
+    private val guides = NylocasGuideMode(deps)
     private var nextIndicatorSession = 0L
     private val raid: TheatreRaid
         get() = deps.raid
 
     override fun ScriptContext.startup() {
+        onCommand("nyloguide") {
+            desc = "Show Nylocas target and weapon suggestions for range or mage"
+            modLevel = null
+            cheat {
+                val role = args.firstOrNull()
+                val strategy = args.getOrElse(1) { "1" }
+                if (role !in setOf("off", "range", "mage") || strategy !in setOf("1", "2") || args.size > 2) {
+                    player.mes("Use ::nyloguide off, ::nyloguide range [1|2] or ::nyloguide mage [1|2].")
+                } else guides.configure(player, checkNotNull(role), strategy.toInt())
+            }
+        }
         onCommand("nylobot") {
             desc = "Add a Nylocas partner or spectate two bots in your solo Theatre lobby"
             modLevel = null
@@ -83,8 +95,13 @@ constructor(
                 } else add(player, role, strategy.toInt())
             }
         }
-        onEvent<GameLifecycle.StartCycle> { process() }
+        onEvent<GameLifecycle.StartCycle> {
+            process()
+        }
         onEvent<GameLifecycle.LateCycle> {
+            // Plan after the learner's launch, so this update already labels the following attack.
+            guides.process()
+            guides.publish()
             for (session in sessions.values) {
                 if (!invalid(session)) {
                     session.deathIndicators.publish(
@@ -99,13 +116,18 @@ constructor(
             }
         }
         onEvent<GameLifecycle.EndCycle> {
+            guides.finishCycle()
             for (session in sessions.values.toList()) {
                 session.partners.forEach { it.client.finishCycle() }
                 if (invalid(session)) dispose(session)
             }
         }
-        onEvent<GameLifecycle.Shutdown> { sessions.values.toList().forEach(::dispose) }
+        onEvent<GameLifecycle.Shutdown> {
+            guides.clear()
+            sessions.values.toList().forEach(::dispose)
+        }
         onPlayerLogout {
+            guides.logout(player)
             // Defer list removal until the end of this engine cycle.
             sessions.values
                 .filter {
@@ -113,9 +135,15 @@ constructor(
                 }
                 .forEach { it.stopping = true }
         }
-        onEvent<PlayerAttackTarget> { sessions.values.forEach { it.controller?.onAttack(this) } }
+        onEvent<PlayerAttackTarget> {
+            guides.onAttack(this)
+            sessions.values.forEach { it.controller?.onAttack(this) }
+        }
         onEvent<PlayerDamageRoll> { sessions.values.forEach { it.controller?.onDamage(this) } }
-        onEvent<NpcHitEvents.Applied> { sessions.values.forEach { it.controller?.onHit(this) } }
+        onEvent<NpcHitEvents.Applied> {
+            guides.onHit(this)
+            sessions.values.forEach { it.controller?.onHit(this) }
+        }
     }
 
     fun companion(host: Player): Player? = sessions[host]?.partners?.firstOrNull()?.bot

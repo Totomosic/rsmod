@@ -124,7 +124,15 @@ open class NylocasBotController(
     private val queuedDamageForecastEnabled: Boolean =
         System.getProperty("nylo.queuedDamageForecast", "true").toBoolean(),
     private val strategy: Int = 1,
+    private val guideRole: Int? = null,
 ) {
+    var guidance: NylocasGuidance? = null
+        private set
+    private var guideRanged: RangerStrategy.Decision? = null
+    private var guideMagic: MageStrategy.Decision? = null
+
+    fun finishGuideCycle() = releaseAppliedFlights()
+
     private val utilities =
         if (utilitiesEnabled)
             controlled.associateWith { role ->
@@ -138,6 +146,12 @@ open class NylocasBotController(
                 )
             }
         else emptyMap()
+
+    // Reuse only the read-only resource snapshot in guide mode, never utility input methods.
+    private val guideBudget = guideRole?.let { role ->
+        NylocasBotUtilities(inputs, deps.clock, if (role == 0) rangerPlayer else magePlayer,
+            role, extraDinh25Enabled, deferMageThrallRenewal)
+    }
 
     private var initialUtilitiesReady = utilities.isEmpty()
 
@@ -180,6 +194,7 @@ open class NylocasBotController(
     private val traceEnabled = java.lang.Boolean.getBoolean("nylo.trace")
     private var serial = 0
     private var tick = 0
+    private var observationCycle = deps.clock.cycle
     private var bossTarget: Npc? = null
     private val bossReady = IntArray(2)
     private val bossWeapons = arrayOfNulls<BossWeapon>(2)
@@ -210,7 +225,8 @@ open class NylocasBotController(
         require(strategy in 1..2)
         rangedRoom.configureStrategy(strategy)
         magicRoom.configureStrategy(strategy)
-        require(controlled.isNotEmpty() && controlled.all { it in 0..1 })
+        require(controlled.all { it in 0..1 })
+        require(if (guideRole == null) controlled.isNotEmpty() else guideRole in 0..1 && controlled.isEmpty())
         for (role in controlled) provision(if (role == 0) rangerPlayer else magePlayer, role)
     }
 
@@ -218,12 +234,7 @@ open class NylocasBotController(
         with(event) {
             if (hit.isFromPlayer) {
                 val source = hit.resolvePlayerSource(deps.players)
-                val role =
-                    when (source) {
-                        rangerPlayer -> 0
-                        magePlayer -> 1
-                        else -> -1
-                    }
+                val role = roleOf(source)
                 if (traceEnabled && role >= 0)
                     println(
                         "NYLO_IMPACT\t$tick\t$role\t${rangedCrabs[npc]?.key ?: -1}\t${hit.attackId ?: -1}\t${hit.damage}\t${npc.hitpoints}\t${hit.isThrall}\t${npc.visType.id}"
@@ -278,12 +289,9 @@ open class NylocasBotController(
 
     fun onAttack(event: PlayerAttackTarget) =
         with(event) {
-            val role =
-                when (player) {
-                    rangerPlayer -> 0
-                    magePlayer -> 1
-                    else -> return@with
-                }
+            val role = roleOf(player)
+            if (role < 0) return@with
+            if (guideRole != null) confirmGuideAttack(role, target, player)
             if (traceEnabled) {
                 val pendingKey =
                     if (role == 0) rangedPending?.target?.key else magicPending?.target?.key
@@ -398,9 +406,42 @@ open class NylocasBotController(
             }
         }
 
+    private fun roleOf(player: Player?): Int = when {
+        player === rangerPlayer && player === magePlayer -> guideRole ?: 0
+        player === rangerPlayer -> 0
+        player === magePlayer -> 1
+        else -> -1
+    }
+
+    /** Advance learning state only for native launches, including a learner's deviations. */
+    private fun confirmGuideAttack(role: Int, npc: Npc, player: Player) {
+        // Guide observations are published after combat. A launch can precede this cycle's snapshot.
+        val at = tick + (deps.clock.cycle - observationCycle)
+        val item = player.worn[3]?.id ?: return
+        val special = player.vars[varps.sa_attack] == 1
+        if (role == 0) {
+            val weapon = RangerStrategy.Weapon.values().firstOrNull { rangedRoom.itemId(it) == item } ?: return
+            nextWeaponAttack[0] = at + rangedRoom.cooldown(weapon)
+            val crab = rangedCrabs[npc] ?: return
+            val decision = guideRanged?.takeIf {
+                it.target === crab && it.weapon == weapon && it.special == special
+            } ?: RangerStrategy.Decision(crab, weapon, tile(player.coords), special, null, "Observed attack")
+            ranger.attacked(decision, at + 1)
+        } else {
+            val weapon = MageStrategy.Weapon.values().firstOrNull { it.itemId == item } ?: return
+            nextWeaponAttack[1] = at + weapon.cooldown
+            val crab = magicCrabs[npc] ?: return
+            val decision = guideMagic?.takeIf {
+                it.target === crab && it.weapon == weapon && it.special == special
+            } ?: MageStrategy.Decision(crab, weapon, tile(player.coords), special, null, "Observed attack")
+            mage.attacked(decision, at + 1, at)
+        }
+    }
+
     fun step(at: Int) =
         with(inputs) {
             tick = at
+            observationCycle = deps.clock.cycle
             tickTargets.clear()
             attackedThisTick.fill(false)
             tracedTomeCast = null
@@ -413,7 +454,7 @@ open class NylocasBotController(
                     it.visType.id in 8354..8357 && deps.regions[it.coords]?.uid == region.uid
                 }
             if (boss != null) {
-                stepBoss(boss)
+                if (guideRole == null) stepBoss(boss) else guidance = null
                 return@with
             }
             val live =
@@ -438,13 +479,16 @@ open class NylocasBotController(
             val mageReady = tick + (magePlayer.actionDelay - deps.clock.cycle)
             rangedRoom.ready = maxOf(nextWeaponAttack[0], rangerReady)
             magicRoom.ready = maxOf(nextWeaponAttack[1], mageReady)
-            rangedRoom.observePartner(magicRoom.player, magicRoom.ready)
-            rangedRoom.observePartnerWeapon(magePlayer.worn[3]?.id ?: -1)
-            magicRoom.observePartner(rangedRoom.player, rangedRoom.ready)
+            if (rangerPlayer !== magePlayer) {
+                rangedRoom.observePartner(magicRoom.player, magicRoom.ready)
+                rangedRoom.observePartnerWeapon(magePlayer.worn[3]?.id ?: -1)
+                magicRoom.observePartner(rangedRoom.player, rangedRoom.ready)
+            }
             rangedRoom.specialEnergy = rangerPlayer.vars[varps.sa_energy]
             magicRoom.specialEnergy = magePlayer.vars[varps.sa_energy]
-            if (strategy == 2) utilities[0]?.observeRangerBudget(rangedRoom, tick)
-            utilities[1]?.observeMageBudget(magicRoom, tick)
+            if (strategy == 2)
+                (utilities[0] ?: guideBudget?.takeIf { guideRole == 0 })?.observeRangerBudget(rangedRoom, tick)
+            (utilities[1] ?: guideBudget?.takeIf { guideRole == 1 })?.observeMageBudget(magicRoom, tick)
             magicRoom.observeBarrageBook(
                 magePlayer.vars[varbits.spellbook],
                 utilities[1]?.canPrepareBarrage(mageReady, tick) == true,
@@ -562,8 +606,29 @@ open class NylocasBotController(
             val ready = booleanArrayOf(tick >= rangedRoom.ready, tick >= magicRoom.ready)
             // Both policies see the completed observation. Only a confirmed native launch
             // can create a partner flight claim, whether the partner is a human or a bot.
-            val r = if (0 in controlled) ranger.decide(rangedRoom, tick) else null
-            val m = if (1 in controlled) mage.decide(magicRoom, tick) else null
+            val r = if (0 in controlled || guideRole == 0) ranger.decide(rangedRoom, tick) else null
+            val m = if (1 in controlled || guideRole == 1) mage.decide(magicRoom, tick) else null
+            if (guideRole != null) {
+                guideRanged = r
+                guideMagic = m
+                guidance = if (r != null) {
+                    val crab = ranger.plannedTarget(rangedRoom, r, tick)
+                    NylocasGuidance(rangedCrabs.entries.firstOrNull { it.value === crab }?.key,
+                        coords(r.tile), rangedRoom.itemId(r.weapon), r.special, false,
+                        r.target != null && ready[0] && r.target.key !in rangedRoom.obstructed &&
+                            withinOneCycle(r.target.distance(rangedRoom.player), rangedRoom.range(r.weapon)),
+                        r.rule ?: r.reason)
+                } else if (m != null) {
+                    val crab = mage.plannedTarget(magicRoom, m, tick)
+                    NylocasGuidance(magicCrabs.entries.firstOrNull { it.value === crab }?.key,
+                        coords(m.tile), m.weapon.itemId, m.special, m.weapon == MageStrategy.Weapon.BARRAGE,
+                        m.target != null && ready[1] && m.target.key !in magicRoom.obstructed &&
+                            withinOneCycle(m.target.distance(magicRoom.player), m.weapon.range),
+                        m.rule ?: m.reason)
+                } else null
+                // Guide controllers only observe. Never reach support, equipment or input code.
+                return@with
+            }
             val magicCrab = m?.target ?: m?.approach
             val magicSight = magicCrab != null && magicCrab.key !in magicRoom.obstructed
             val mageCanClick = m?.target != null && magicSight &&
@@ -1228,6 +1293,14 @@ private fun RangerStrategy.Room.itemId(weapon: RangerStrategy.Weapon) = weapon.i
 private fun RangerStrategy.Room.range(weapon: RangerStrategy.Weapon) = weapon.range
 @Suppress("EXTENSION_SHADOWED_BY_MEMBER")
 private fun RangerStrategy.Room.cooldown(weapon: RangerStrategy.Weapon) = weapon.cooldown
+
+// Archived policies have no separate read-only target for ground-only preparation.
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun RangerStrategy.plannedTarget(room: RangerStrategy.Room, decision: RangerStrategy.Decision, tick: Int) =
+    decision.target ?: decision.approach
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+private fun MageStrategy.plannedTarget(room: MageStrategy.Room, decision: MageStrategy.Decision, tick: Int) =
+    decision.target ?: decision.approach
 
 // Historical policy snapshots retain their original food timing.
 @Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")

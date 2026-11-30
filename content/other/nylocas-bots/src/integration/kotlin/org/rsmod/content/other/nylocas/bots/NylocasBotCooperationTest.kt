@@ -51,6 +51,55 @@ class NylocasBotCooperationTest {
     class Dependencies @Inject constructor(val core: NylocasBotDependencies)
 
     @ParameterizedTest
+    @CsvSource("0,1,12926", "0,2,28688", "1,1,29084", "1,2,29084")
+    @OptIn(org.rsmod.game.type.util.UncheckedType::class)
+    fun `guide uses the role strategy without provisioning or issuing inputs`(
+        role: Int, strategy: Int, expectedWeapon: Int, state: GameTestState,
+    ) = state.runInjectedGameTest(Dependencies::class, Modules, *scripts()) { deps ->
+        val room = createRegion(NylocasRoom.template)
+        player.telejump(room.normal[CoordGrid(3295, 4248)])
+        prepare(player, 31, deps.core)
+        val target = spawnNpc(room.normal[CoordGrid(3295, 4249)],
+            npcTypes[if (role == 0) nylocas_npcs.small_ranged else nylocas_npcs.small_melee])
+        val inventory = player.inv.toList()
+        val equipment = player.worn.toList()
+        val coords = player.coords
+        val energy = player.vars[varps.sa_energy]
+        val inputs = object : NylocasBotInputs {
+            override fun Player.opNpc2(npc: Npc): Unit = error("Guide attacked")
+            override fun Player.moveGameClick(destination: CoordGrid): Unit = error("Guide moved")
+            override fun Player.ifButton(component: ComponentType, op: IfButtonOp): Unit = error("Guide prayed")
+            override fun Player.opHeld(slot: Int): Unit = error("Guide used inventory")
+            override fun afterCycle(action: () -> Unit): Unit = error("Guide queued input")
+        }
+        val controller = NylocasBotController(inputs, deps.core, player, player, room,
+            controlled = emptySet(), strategy = strategy, guideRole = role)
+        controller.step(0)
+        val suggestion = checkNotNull(controller.guidance)
+        assertTrue(suggestion.target === target)
+        assertEquals(expectedWeapon, suggestion.weapon)
+        assertEquals(inventory, player.inv.toList())
+        assertEquals(equipment, player.worn.toList())
+        assertEquals(coords, player.coords)
+        assertEquals(energy, player.vars[varps.sa_energy])
+        assertEquals(0, controller.attacks.sum())
+        controller.step(1)
+        assertTrue(checkNotNull(controller.guidance).target === target)
+        assertEquals(0, controller.attacks.sum())
+
+        // A real human attack, rather than displaying the suggestion, creates the flight claim.
+        player.worn[3] = org.rsmod.game.inv.InvObj(expectedWeapon, 1)
+        controller.onAttack(PlayerAttackTarget(player, target))
+        assertEquals(1, controller.attacks[role])
+        controller.step(2)
+        assertFalse(checkNotNull(controller.guidance).ready)
+
+        spawnNpc(room.normal[CoordGrid(3295, 4245)], npcTypes[nylocas_npcs.boss_spawning])
+        controller.step(3)
+        assertEquals(null, controller.guidance)
+    }
+
+    @ParameterizedTest
     @CsvSource("0,3293,4248,false", "1,3293,4248,false", "0,3296,4253,true", "1,3296,4253,true")
     fun `each role walks to a firing tile before targeting a distant or hidden nylo`(
         role: Int,

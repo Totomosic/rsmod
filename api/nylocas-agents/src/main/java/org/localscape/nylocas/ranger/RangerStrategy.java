@@ -452,6 +452,12 @@ public final class RangerStrategy
 		return decision;
 	}
 
+	/** The next planned attack can remain a ground instruction while its cooldown runs. */
+	public Crab plannedTarget(Room room, Decision decision, int tick)
+	{
+		return decision.target != null ? decision.target : decision.approach != null ? decision.approach : groundPlanTarget;
+	}
+
 	private boolean useSpareSpecial(Room room, Decision action)
 	{
 		Crab crab = action.target;
