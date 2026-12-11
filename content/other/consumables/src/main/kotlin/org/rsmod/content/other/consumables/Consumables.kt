@@ -23,6 +23,8 @@ sealed interface ConsumeEffect {
 
     /** Restores [percent]% run energy. */
     data class RunEnergy(val percent: Int) : ConsumeEffect
+
+    data class SpecialAttackEnergy(val percent: Int) : ConsumeEffect
 }
 
 /**
@@ -240,6 +242,11 @@ internal val POTIONS: List<Potion> =
             "super energy potion",
             listOf(objs.super_energy4, objs.super_energy3, objs.super_energy2, objs.super_energy1),
             listOf(ConsumeEffect.RunEnergy(20)),
+        ),
+        Potion(
+            "surge potion",
+            listOf(objs.surge_potion4, objs.surge_potion3, objs.surge_potion2, objs.surge_potion1),
+            listOf(ConsumeEffect.SpecialAttackEnergy(25)),
         ),
         Potion(
             "saradomin brew",

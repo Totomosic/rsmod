@@ -7,15 +7,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
 import org.rsmod.api.config.refs.stats
+import org.rsmod.api.config.refs.varps
 import org.rsmod.api.inv.HeldOpScript
 import org.rsmod.api.player.stat.stat
 import org.rsmod.api.player.stat.statSub
+import org.rsmod.api.player.vars.intVarp
 import org.rsmod.api.testing.GameTestState
 import org.rsmod.content.other.consumables.configs.consumable_objs as objs
+import org.rsmod.game.entity.Player
 import org.rsmod.game.inv.InvObj
 
 @Execution(ExecutionMode.SAME_THREAD)
 class ConsumablesScriptTest {
+    private var Player.specialEnergy by intVarp(varps.sa_energy)
+
     @Test
     fun GameTestState.`eating shrimps heals 3 and delays the next bite`() =
         runGameTest(ConsumablesScript::class, HeldOpScript::class) {
@@ -106,6 +111,27 @@ class ConsumablesScriptTest {
             assertMessageSent("You have finished your potion.")
             // 15% of max run energy, plus the tick's natural regeneration.
             assertTrue(player.runEnergy in 1500 until 1600, "runEnergy=${player.runEnergy}")
+        }
+
+    @Test
+    fun GameTestState.`surge doses restore 25 percent up to full special energy`() =
+        runGameTest(ConsumablesScript::class, HeldOpScript::class) {
+            player.specialEnergy = 100
+            player.inv[0] = InvObj(objs.surge_potion4)
+            val doses =
+                listOf(
+                    objs.surge_potion3 to 350,
+                    objs.surge_potion2 to 600,
+                    objs.surge_potion1 to 850,
+                    objs.vial_empty to 1000,
+                )
+            for ((remaining, expectedEnergy) in doses) {
+                player.opHeld(0)
+                advance(ticks = 1)
+                assertEquals(expectedEnergy, player.specialEnergy)
+                assertEquals(remaining.id, player.inv[0]?.id)
+                advance(ticks = 2)
+            }
         }
 
     @Test

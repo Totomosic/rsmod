@@ -3,7 +3,9 @@ package org.rsmod.content.other.consumables
 import jakarta.inject.Inject
 import kotlin.math.max
 import kotlin.math.min
+import org.rsmod.api.config.constants
 import org.rsmod.api.config.refs.stats
+import org.rsmod.api.config.refs.varps
 import org.rsmod.api.player.protect.ProtectedAccess
 import org.rsmod.api.player.stat.stat
 import org.rsmod.api.player.stat.statBase
@@ -148,6 +150,11 @@ constructor(private val objTypes: ObjTypeList, private val statTypes: StatTypeLi
                     val restore = MAX_RUN_ENERGY * effect.percent / 100
                     player.runEnergy = min(MAX_RUN_ENERGY, player.runEnergy + restore)
                 }
+                is ConsumeEffect.SpecialAttackEnergy -> {
+                    val maximum = constants.sa_max_energy
+                    val restore = maximum * effect.percent / 100
+                    player.specialEnergy = min(maximum, player.specialEnergy + restore)
+                }
             }
         }
     }
@@ -163,3 +170,4 @@ constructor(private val objTypes: ObjTypeList, private val statTypes: StatTypeLi
 private var Player.foodDelay by intVarp(consumable_varps.food_delay)
 private var Player.potionDelay by intVarp(consumable_varps.potion_delay)
 private var Player.comboDelay by intVarp(consumable_varps.combo_delay)
+private var Player.specialEnergy by intVarp(varps.sa_energy)
