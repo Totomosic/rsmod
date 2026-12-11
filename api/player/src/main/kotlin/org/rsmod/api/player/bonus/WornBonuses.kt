@@ -11,11 +11,13 @@ import org.rsmod.api.player.back
 import org.rsmod.api.player.hands
 import org.rsmod.api.player.hat
 import org.rsmod.api.player.legs
+import org.rsmod.api.player.quiver
 import org.rsmod.api.player.righthand
 import org.rsmod.api.player.torso
 import org.rsmod.api.player.worn.Blowpipe
 import org.rsmod.api.player.worn.EquipmentChecks
 import org.rsmod.game.entity.Player
+import org.rsmod.game.inv.InvObj
 import org.rsmod.game.inv.isType
 import org.rsmod.game.type.obj.ObjTypeList
 import org.rsmod.game.type.obj.Wearpos
@@ -27,8 +29,8 @@ public class WornBonuses @Inject constructor(private val objTypes: ObjTypeList) 
         return bonuses.meleeStr
     }
 
-    public fun rangedStrengthBonus(player: Player): Int {
-        val bonuses = calculate(player)
+    public fun rangedStrengthBonus(player: Player, quiver: InvObj? = player.quiver): Int {
+        val bonuses = calculate(player, quiver)
         return bonuses.rangedStr
     }
 
@@ -103,7 +105,7 @@ public class WornBonuses @Inject constructor(private val objTypes: ObjTypeList) 
         return bonuses.prayer
     }
 
-    public fun calculate(player: Player): Bonuses {
+    public fun calculate(player: Player, quiver: InvObj? = player.quiver): Bonuses {
         var offStab = 0
         var offSlash = 0
         var offCrush = 0
@@ -136,7 +138,8 @@ public class WornBonuses @Inject constructor(private val objTypes: ObjTypeList) 
         val ignoreQuiverBonuses = usingChargebow || usingThrown
 
         for (wearpos in Wearpos.entries) {
-            val obj = player.worn[wearpos.slot] ?: continue
+            val obj =
+                (if (wearpos == Wearpos.Quiver) quiver else player.worn[wearpos.slot]) ?: continue
 
             if (wearpos == Wearpos.Quiver && ignoreQuiverBonuses) {
                 continue

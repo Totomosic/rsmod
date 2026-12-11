@@ -40,6 +40,7 @@ import org.rsmod.api.game.process.GameLifecycle
 import org.rsmod.api.hit.plugin.NpcHitScript
 import org.rsmod.api.npc.events.NpcHitEvents
 import org.rsmod.api.player.clearInteractionRoute
+import org.rsmod.api.player.quiver
 import org.rsmod.api.player.righthand
 import org.rsmod.api.player.vars.VarPlayerIntMapSetter
 import org.rsmod.api.registry.region.RegionRegistry
@@ -92,7 +93,9 @@ import org.rsmod.content.areas.dungeons.nylocas.nylocas_locs
 import org.rsmod.content.areas.dungeons.nylocas.nylocas_npcs
 import org.rsmod.content.areas.dungeons.nylocas.nylocas_spots
 import org.rsmod.content.areas.dungeons.nylocas.tob_varbits
+import org.rsmod.content.other.special.attacks.configs.special_objs
 import org.rsmod.content.other.special.attacks.melee.DinhsBulwarkSpecialAttack
+import org.rsmod.content.other.special.attacks.ranged.ZaryteCrossbowSpecialAttack
 import org.rsmod.content.other.special.weapons.configs.special_weapon_objs
 import org.rsmod.content.other.special.weapons.magic.EyeOfAyakWeapons
 import org.rsmod.content.other.special.weapons.melee.ScytheOfViturWeapons
@@ -121,6 +124,39 @@ import org.rsmod.routefinder.collision.CollisionFlagMap
 import org.rsmod.routefinder.flag.CollisionFlag
 
 class NylocasDamageTest {
+    @ParameterizedTest
+    @CsvSource("750, Ranged", "749, Ranged", "750, Magic")
+    fun `empty quiver Evoke spends energy and respects the target style`(
+        energy: Int,
+        style: NylocasStyle,
+        state: GameTestState,
+    ) =
+        state.runDamageTest(PvNCombatScript::class, WeaponAttackTypesScript::class) { deps, room ->
+            with(deps.zaryte) { deps.specialRepo.register(deps.specialManager) }
+            val target = spawnNylo(deps, room, style)
+            val attackerTile = CoordGrid(3294, 4248)
+            deps.areas.registerAll(attackerTile, listOf(areas.multiway.id.toShort()).iterator())
+            player.telejump(room.normal[attackerTile])
+            advance()
+            val hp = target.hitpoints
+            player.righthand = InvObj(special_objs.zaryte_crossbow)
+            assertNull(player.quiver)
+            VarPlayerIntMapSetter.set(player, varps.sa_energy, energy)
+            player.withProtectedAccess { specialAttackType = SpecialAttackType.Weapon }
+            random.next = 0
+            player.opNpc2(target)
+            advanceUntil({ player.vars[varps.sa_attack] == 0 }, timeoutTicks = 4) {
+                client.filterIsInstance<MessageGame>().joinToString { it.message }
+            }
+            assertEquals(if (energy == 750) 0 else energy, player.vars[varps.sa_energy])
+            assertEquals(0, player.vars[varps.sa_attack])
+            val proc = energy == 750 && style == NylocasStyle.Ranged
+            assertEquals(if (proc) 90 else 99, player.stats[stats.hitpoints])
+            advance(ticks = 3)
+            assertEquals(if (proc) hp - hp * 22 / 100 else hp, target.hitpoints)
+            assertNull(player.quiver)
+        }
+
     @ParameterizedTest
     @CsvSource("3295, 4243, false", "3296, 4244, false", "3295, 4243, true", "3296, 4244, true")
     fun `wave 4 first Ayak kill finishes its lane step before splitting`(
@@ -1216,6 +1252,7 @@ class NylocasDamageTest {
         val weaponRepo: WeaponRepository,
         val weaponManager: WeaponAttackManager,
         val bulwark: DinhsBulwarkSpecialAttack,
+        val zaryte: ZaryteCrossbowSpecialAttack,
         val specials: SpecialAttackRegistry,
         val specialRepo: SpecialAttackRepository,
         val specialManager: SpecialAttackManager,

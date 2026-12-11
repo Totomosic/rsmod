@@ -55,6 +55,7 @@ import org.rsmod.game.hit.DamageRoll
 import org.rsmod.game.hit.Hit
 import org.rsmod.game.hit.HitType
 import org.rsmod.game.interact.InteractionOp
+import org.rsmod.game.inv.InvObj
 import org.rsmod.game.inv.isType
 import org.rsmod.game.proj.ProjAnim
 import org.rsmod.game.type.obj.ObjType
@@ -867,6 +868,7 @@ constructor(
         attackStyle: RangedAttackStyle?,
         multiplier: Double,
         boltSpecDamage: Int,
+        quiver: InvObj? = source.quiver,
     ): Int {
         val maxHit =
             calculateRangedMaxHit(
@@ -876,10 +878,11 @@ constructor(
                 attackStyle = attackStyle,
                 multiplier = multiplier,
                 boltSpecDamage = boltSpecDamage,
+                quiver = quiver,
             )
         val weapon = objTypes.getOrNull(source.righthand)
         val seekingArrows =
-            source.quiver.isType(objs.dragon_arrow) &&
+            quiver.isType(objs.dragon_arrow) &&
                 weapon != null &&
                 weapon.isCategoryType(categories.bow)
         return rollDamage(source, target, HitType.Ranged, maxHit)
@@ -910,62 +913,31 @@ constructor(
         attackStyle: RangedAttackStyle?,
         multiplier: Double,
         boltSpecDamage: Int,
+        quiver: InvObj? = source.quiver,
     ): Int {
         return when (target) {
             is Npc ->
-                calculateRangedMaxHit(
-                    source = source,
+                maxHits.getRangedMaxHit(
+                    player = source,
                     target = target,
                     attackType = attackType,
                     attackStyle = attackStyle,
                     specMultiplier = multiplier,
                     boltSpecDamage = boltSpecDamage,
+                    quiver = quiver,
                 )
             is Player ->
-                calculateRangedMaxHit(
-                    source = source,
+                maxHits.getRangedMaxHit(
+                    player = source,
                     target = target,
                     attackType = attackType,
                     attackStyle = attackStyle,
                     specMultiplier = multiplier,
                     boltSpecDamage = boltSpecDamage,
+                    quiver = quiver,
                 )
         }
     }
-
-    private fun calculateRangedMaxHit(
-        source: Player,
-        target: Npc,
-        attackType: RangedAttackType?,
-        attackStyle: RangedAttackStyle?,
-        specMultiplier: Double,
-        boltSpecDamage: Int,
-    ): Int =
-        maxHits.getRangedMaxHit(
-            player = source,
-            target = target,
-            attackType = attackType,
-            attackStyle = attackStyle,
-            specMultiplier = specMultiplier,
-            boltSpecDamage = boltSpecDamage,
-        )
-
-    private fun calculateRangedMaxHit(
-        source: Player,
-        target: Player,
-        attackType: RangedAttackType?,
-        attackStyle: RangedAttackStyle?,
-        specMultiplier: Double,
-        boltSpecDamage: Int,
-    ): Int =
-        maxHits.getRangedMaxHit(
-            player = source,
-            target = target,
-            attackType = attackType,
-            attackStyle = attackStyle,
-            specMultiplier = specMultiplier,
-            boltSpecDamage = boltSpecDamage,
-        )
 
     /**
      * Queues a ranged hit on [target], applying damage after the specified [hitDelay].

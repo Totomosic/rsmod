@@ -40,6 +40,11 @@ object SpecialAttackObjs : ObjReferences() {
     val dragon_claws = find("dragon_claws")
     val dragon_claws_cr = find("dragon_claws_ornament")
 
+    val zaryte_crossbow = find("zaryte_xbow")
+    val zaryte_crossbow_lms = find("br_zaryte_xbow")
+    val ruby_bolts_e = find("xbows_crossbow_bolts_adamantite_tipped_ruby_enchanted")
+    val ruby_dragon_bolts_e = find("dragon_bolts_enchanted_ruby")
+
     val magic_shortbow = find("magic_shortbow")
     val magic_shortbow_i = find("magic_shortbow_i")
 }

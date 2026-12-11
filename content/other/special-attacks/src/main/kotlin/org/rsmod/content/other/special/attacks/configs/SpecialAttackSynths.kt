@@ -11,6 +11,9 @@ internal object SpecialAttackSynths {
     val clawsSecond = SynthType(4140, "dragonclaws_special_2")
     val clawsLast = SynthType(4141, "dragonclaws_special_3")
 
+    val evoke = SynthType(3892, "godwars_armadyl_avatar_attack")
+    val bloodForfeit = SynthType(2911, "blood_sacrifice")
+
     val halberdSwipe = SynthType(2533, "halberd_swipe")
 
     // The bulwark's configured bash sound (also used by the barrelchest anchor).

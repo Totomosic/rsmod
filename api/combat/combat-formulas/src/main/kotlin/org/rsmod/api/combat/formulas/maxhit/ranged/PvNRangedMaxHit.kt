@@ -15,9 +15,11 @@ import org.rsmod.api.combat.weapon.WeaponSpeeds
 import org.rsmod.api.config.refs.params
 import org.rsmod.api.config.refs.varps
 import org.rsmod.api.player.bonus.WornBonuses
+import org.rsmod.api.player.quiver
 import org.rsmod.api.player.vars.intVarp
 import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.Player
+import org.rsmod.game.inv.InvObj
 import org.rsmod.game.type.npc.UnpackedNpcType
 
 public class PvNRangedMaxHit
@@ -49,6 +51,7 @@ constructor(
         attackStyle: RangedAttackStyle?,
         specialMultiplier: Double,
         boltSpecDamage: Int,
+        quiver: InvObj? = player.quiver,
     ): Int {
         val targetType = target.visType
         val targetMagic = max(target.magicLvl, targetType.param(params.attack_magic))
@@ -63,6 +66,7 @@ constructor(
                 attackStyle = attackStyle,
                 specialMultiplier = specialMultiplier,
                 boltSpecDamage = boltSpecDamage,
+                quiver = quiver,
             )
         player.maxHit = maxHit
         return maxHit
@@ -78,6 +82,7 @@ constructor(
         attackStyle: RangedAttackStyle?,
         specialMultiplier: Double,
         boltSpecDamage: Int,
+        quiver: InvObj? = source.quiver,
     ): Int {
         val rangeAttributes = rangedAttributes.collect(source, attackType, attackStyle)
 
@@ -85,7 +90,14 @@ constructor(
         val npcAttributes = npcAttributes.collect(target, targetCurrHp, targetMaxHp, slayerTask)
 
         val modifiedDamage =
-            computeModifiedDamage(source, targetMagic, attackStyle, rangeAttributes, npcAttributes)
+            computeModifiedDamage(
+                source,
+                targetMagic,
+                attackStyle,
+                rangeAttributes,
+                npcAttributes,
+                quiver,
+            )
         val specMaxHit = (modifiedDamage * specialMultiplier).toInt()
         return modifyPostSpec(source, specMaxHit, boltSpecDamage, rangeAttributes, npcAttributes)
     }
@@ -96,9 +108,10 @@ constructor(
         attackStyle: RangedAttackStyle?,
         rangeAttributes: EnumSet<CombatRangedAttributes>,
         npcAttributes: EnumSet<CombatNpcAttributes>,
+        quiver: InvObj? = source.quiver,
     ): Int {
         val effectiveRanged = RangedMaxHitOperations.calculateEffectiveRanged(source, attackStyle)
-        val rangedBonus = bonuses.rangedStrengthBonus(source)
+        val rangedBonus = bonuses.rangedStrengthBonus(source, quiver)
         val baseDamage = PlayerRangedMaxHit.calculateBaseDamage(effectiveRanged, rangedBonus)
         return RangedMaxHitOperations.modifyBaseDamage(
             baseDamage = baseDamage,

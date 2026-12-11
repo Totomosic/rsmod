@@ -18,8 +18,10 @@ import org.rsmod.api.combat.formulas.maxhit.ranged.NvNRangedMaxHit
 import org.rsmod.api.combat.formulas.maxhit.ranged.NvPRangedMaxHit
 import org.rsmod.api.combat.formulas.maxhit.ranged.PvNRangedMaxHit
 import org.rsmod.api.combat.formulas.maxhit.ranged.PvPRangedMaxHit
+import org.rsmod.api.player.quiver
 import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.Player
+import org.rsmod.game.inv.InvObj
 import org.rsmod.game.type.obj.ObjType
 
 public class MaxHitFormulae
@@ -85,6 +87,7 @@ constructor(
         attackStyle: RangedAttackStyle?,
         specMultiplier: Double,
         boltSpecDamage: Int,
+        quiver: InvObj? = player.quiver,
     ): Int =
         pvnRangedMaxHit.getMaxHit(
             player = player,
@@ -93,6 +96,7 @@ constructor(
             attackStyle = attackStyle,
             specialMultiplier = specMultiplier,
             boltSpecDamage = boltSpecDamage,
+            quiver = quiver,
         )
 
     /** @see [PvPRangedMaxHit.getMaxHit] */
@@ -103,6 +107,7 @@ constructor(
         attackStyle: RangedAttackStyle?,
         specMultiplier: Double,
         boltSpecDamage: Int,
+        quiver: InvObj? = player.quiver,
     ): Int =
         pvpRangedMaxHit.getMaxHit(
             player = player,
@@ -111,6 +116,7 @@ constructor(
             attackStyle = attackStyle,
             specialMultiplier = specMultiplier,
             boltSpecDamage = boltSpecDamage,
+            quiver = quiver,
         )
 
     /** @see [NvPRangedMaxHit.getMaxHit] */

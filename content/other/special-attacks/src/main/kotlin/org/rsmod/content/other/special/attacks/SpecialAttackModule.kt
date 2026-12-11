@@ -13,6 +13,7 @@ import org.rsmod.content.other.special.attacks.melee.GodswordSpecialAttacks
 import org.rsmod.content.other.special.attacks.melee.SingleHitMeleeSpecialAttacks
 import org.rsmod.content.other.special.attacks.ranged.DarkBowSpecialAttack
 import org.rsmod.content.other.special.attacks.ranged.MagicShortbowSpecialAttack
+import org.rsmod.content.other.special.attacks.ranged.ZaryteCrossbowSpecialAttack
 import org.rsmod.plugin.module.PluginModule
 
 class SpecialAttackModule : PluginModule() {
@@ -26,6 +27,7 @@ class SpecialAttackModule : PluginModule() {
         addSetBinding<SpecialAttackMap>(DragonWarhammerSpecialAttack::class.java)
         addSetBinding<SpecialAttackMap>(GodswordSpecialAttacks::class.java)
         addSetBinding<SpecialAttackMap>(DragonClawsSpecialAttack::class.java)
+        addSetBinding<SpecialAttackMap>(ZaryteCrossbowSpecialAttack::class.java)
         addSetBinding<SpecialAttackMap>(MagicShortbowSpecialAttack::class.java)
         addSetBinding<SpecialAttackMap>(CrystalHalberdSpecialAttack::class.java)
         addSetBinding<SpecialAttackMap>(DinhsBulwarkSpecialAttack::class.java)

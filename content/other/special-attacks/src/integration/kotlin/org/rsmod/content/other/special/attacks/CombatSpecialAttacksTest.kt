@@ -20,6 +20,7 @@ import org.rsmod.api.combat.commons.styles.RangedAttackStyle
 import org.rsmod.api.combat.commons.types.MeleeAttackType
 import org.rsmod.api.combat.commons.types.RangedAttackType
 import org.rsmod.api.combat.formulas.accuracy.melee.PvNMeleeAccuracy
+import org.rsmod.api.combat.formulas.accuracy.ranged.PvNRangedAccuracy
 import org.rsmod.api.combat.manager.PlayerAttackManager
 import org.rsmod.api.combat.weapon.scripts.WeaponAttackStylesScript
 import org.rsmod.api.combat.weapon.styles.AttackStyles
@@ -51,6 +52,7 @@ import org.rsmod.api.testing.factory.npcTypeFactory
 import org.rsmod.api.testing.scope.GameTestScope
 import org.rsmod.content.other.special.attacks.configs.special_objs
 import org.rsmod.content.other.special.attacks.configs.special_spots
+import org.rsmod.content.other.special.attacks.ranged.EvokeVarbits
 import org.rsmod.game.area.AreaIndex
 import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.PathingEntity
@@ -68,6 +70,125 @@ import org.rsmod.plugin.scripts.PluginScript
 
 @Execution(ExecutionMode.SAME_THREAD)
 class CombatSpecialAttacksTest {
+    @ParameterizedTest
+    @CsvSource("0, 777, 110", "1, 246, 54", "2, 500, 110", "3, 199, 43")
+    fun `Evoke rolls double accuracy and uses ruby bolts for every quiver`(
+        quiver: Int,
+        hp: Int,
+        expected: Int,
+        state: GameTestState,
+    ) =
+        state.runSpecialsTest { deps ->
+            val npc = spawnDummy()
+            npc.baseHitpointsLvl = hp
+            npc.hitpoints = hp
+            player.righthand = InvObj(special_objs.zaryte_crossbow)
+            player.stats[stats.ranged] = 99
+            player.stats[stats.hitpoints] = 89
+            val ammo =
+                listOf(
+                    null,
+                    objs.rune_arrow,
+                    special_objs.ruby_bolts_e,
+                    special_objs.ruby_dragon_bolts_e,
+                )[quiver]
+            player.quiver = ammo?.let { InvObj(it, 3) }
+            fun chance(multiplier: Double) =
+                deps.rangedAccuracy.getHitChance(
+                    player,
+                    npc,
+                    RangedAttackType.Heavy,
+                    RangedAttackStyle.Rapid,
+                    RangedAttackType.Heavy,
+                    multiplier,
+                )
+            val roll = chance(2.0) - 1
+            assertTrue(roll >= chance(1.0))
+            random.next = roll
+            random.then = 999 // A single-accuracy shot would miss and fail the natural ruby roll.
+            useEvoke(deps, npc)
+            assertEquals(81, player.stats[stats.hitpoints])
+            assertEquals(hp, npc.hitpoints)
+            assertEquals(ammo?.id, player.quiver?.id)
+            assertEquals(
+                when (quiver) {
+                    0 -> null
+                    1 -> 3
+                    else -> 2
+                },
+                player.quiver?.count,
+            )
+            advance(ticks = 4)
+            assertEquals(hp - expected, npc.hitpoints)
+        }
+
+    @ParameterizedTest
+    @CsvSource(
+        "false, false, 59, true",
+        "false, false, 60, false",
+        "false, true, 65, true",
+        "true, false, 109, true",
+        "true, false, 110, false",
+    )
+    fun `missed Evoke shots retain the natural ruby bolt chance`(
+        pvp: Boolean,
+        diary: Boolean,
+        roll: Int,
+        proc: Boolean,
+        state: GameTestState,
+    ) =
+        state.runSpecialsTest { deps ->
+            val npc = spawnDummy()
+            val victim = if (pvp) registerPlayer(npc.coords) else npc
+            if (victim is Player) victim.stats[stats.hitpoints] = 90
+            player.stats[stats.hitpoints] = 10
+            player.setVarBit(EvokeVarbits.kandarin_hard_complete, if (diary) 1 else 0)
+            random.next = MISS_ROLL
+            random.then = roll
+            useEvoke(deps, victim)
+            advance(ticks = 4)
+            val hp = if (pvp) 90 else DUMMY_HITPOINTS
+            val remaining = if (victim is Player) victim.stats[stats.hitpoints] else npc.hitpoints
+            assertEquals(hp - if (proc) hp * 22 / 100 else 0, remaining)
+            assertEquals(if (proc) 9 else 10, player.stats[stats.hitpoints])
+        }
+
+    @Test
+    fun GameTestState.`low hitpoints use the normal ruby bolt max hit with an empty quiver`() =
+        runSpecialsTest { deps ->
+            val npc = spawnDummy(combatDummy = true)
+            player.righthand = InvObj(special_objs.zaryte_crossbow)
+            player.stats[stats.ranged] = 99
+            player.stats[stats.hitpoints] = 9
+            fun maxHit() =
+                deps.attacks.calculateRangedMaxHit(
+                    player,
+                    npc,
+                    RangedAttackType.Heavy,
+                    RangedAttackStyle.Rapid,
+                    1.0,
+                    0,
+                )
+            val empty = maxHit()
+            player.quiver = InvObj(special_objs.ruby_bolts_e, 1)
+            val withRuby = maxHit()
+            assertTrue(withRuby > empty)
+            player.quiver = null
+            useEvoke(deps, npc)
+            advance(ticks = 4)
+            assertEquals(9, player.stats[stats.hitpoints])
+            assertEquals(DUMMY_HITPOINTS - withRuby, npc.hitpoints)
+            assertNull(player.quiver)
+        }
+
+    private fun GameTestScope.useEvoke(deps: SpecialsTestDependencies, target: PathingEntity) {
+        val weapon = InvObj(special_objs.zaryte_crossbow)
+        player.righthand = weapon
+        val special = deps.registry[weapon] as SpecialAttack.Ranged
+        val attack = CombatAttack.Ranged(weapon, RangedAttackType.Heavy, RangedAttackStyle.Rapid)
+        player.withProtectedAccess { assertTrue(special.attack(this, target, attack)) }
+    }
+
     @Test
     fun GameTestState
         .`charged crystal halberds use 30 percent energy and boost both large target hits`() =
@@ -386,6 +507,8 @@ class CombatSpecialAttacksTest {
                 assertEquals(expected, energy)
             }
 
+            assertEnergy(special_objs.zaryte_crossbow, 750)
+            assertEnergy(special_objs.zaryte_crossbow_lms, 750)
             assertEnergy(special_objs.dragon_dagger, 250)
             assertEnergy(special_objs.dragon_dagger_p, 250)
             assertEnergy(special_objs.dragon_dagger_p_plus, 250)
@@ -680,6 +803,7 @@ class CombatSpecialAttacksTest {
         val registry: SpecialAttackRegistry,
         val areas: AreaIndex,
         val accuracy: PvNMeleeAccuracy,
+        val rangedAccuracy: PvNRangedAccuracy,
         val attacks: PlayerAttackManager,
         val zones: ZoneUpdateMap,
     )

@@ -19,6 +19,8 @@ object SpecialAttackSpotanims : SpotanimReferences() {
     val dragon_mace = find("sp_attack_shatter_spotanim")
     val dragon_warhammer = find("dragon_warhammer_sa_spotanim")
     val dragon_claws = find("dragon_claws_spot")
+    val evoke_travel = find("zcb_specialattack")
+    val blood_forfeit = find("xbows_blood_sacrifice_spot_anim")
     val magic_shortbow_launch = find("sp_attack_snapshot_spotanim")
     val magic_shortbow_travel = find("sp_attack_glow_arrow_travel")
 
