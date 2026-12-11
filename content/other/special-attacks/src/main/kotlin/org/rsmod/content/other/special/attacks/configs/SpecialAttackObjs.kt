@@ -5,6 +5,9 @@ import org.rsmod.api.type.refs.obj.ObjReferences
 typealias special_objs = SpecialAttackObjs
 
 object SpecialAttackObjs : ObjReferences() {
+    val crystal_halberd = find("crystal_halberd")
+    val crystal_halberd_2500 = find("crystal_halberd_2500")
+
     val dinhs_bulwark = find("dinhs_bulwark")
     val dinhs_blazing_bulwark = find("dinhs_bulwark_ornament")
 

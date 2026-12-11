@@ -11,6 +11,8 @@ internal object SpecialAttackSynths {
     val clawsSecond = SynthType(4140, "dragonclaws_special_2")
     val clawsLast = SynthType(4141, "dragonclaws_special_3")
 
+    val halberdSwipe = SynthType(2533, "halberd_swipe")
+
     // The bulwark's configured bash sound (also used by the barrelchest anchor).
     val bulwark = SynthType(3454, "brain_anchor_attack")
 }

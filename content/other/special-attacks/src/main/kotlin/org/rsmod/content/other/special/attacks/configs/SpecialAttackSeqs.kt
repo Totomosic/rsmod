@@ -21,6 +21,7 @@ object SpecialAttackSeqs : SeqReferences() {
     val rock_knocker_3rd_age_pickaxe = find("rockknocker_3a", 1137546472306230121)
     val rock_knocker_crystal_pickaxe = find("rockknocker_crystal", 1138222214380946360)
 
+    val halberd_sweep = find("dragon_halberd_special_attack")
     val dragon_longsword = find("cleave", 5532192131862460952)
     val dragon_dagger = find("puncture")
     val abyssal_whip = find("slayer_abyssal_whip_attack")

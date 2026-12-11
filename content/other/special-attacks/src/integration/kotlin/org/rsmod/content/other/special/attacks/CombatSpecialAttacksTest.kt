@@ -12,19 +12,23 @@ import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.rsmod.annotations.InternalApi
 import org.rsmod.api.combat.commons.CombatAttack
 import org.rsmod.api.combat.commons.CombatStance
 import org.rsmod.api.combat.commons.styles.MeleeAttackStyle
 import org.rsmod.api.combat.commons.styles.RangedAttackStyle
 import org.rsmod.api.combat.commons.types.MeleeAttackType
 import org.rsmod.api.combat.commons.types.RangedAttackType
+import org.rsmod.api.combat.formulas.accuracy.melee.PvNMeleeAccuracy
 import org.rsmod.api.combat.manager.PlayerAttackManager
 import org.rsmod.api.combat.weapon.scripts.WeaponAttackStylesScript
 import org.rsmod.api.combat.weapon.styles.AttackStyles
 import org.rsmod.api.combat.weapon.types.AttackTypes
 import org.rsmod.api.config.constants
+import org.rsmod.api.config.refs.areas
 import org.rsmod.api.config.refs.npcs
 import org.rsmod.api.config.refs.objs
+import org.rsmod.api.config.refs.params
 import org.rsmod.api.config.refs.stats
 import org.rsmod.api.config.refs.varbits
 import org.rsmod.api.config.refs.walktriggers
@@ -47,6 +51,7 @@ import org.rsmod.api.testing.factory.npcTypeFactory
 import org.rsmod.api.testing.scope.GameTestScope
 import org.rsmod.content.other.special.attacks.configs.special_objs
 import org.rsmod.content.other.special.attacks.configs.special_spots
+import org.rsmod.game.area.AreaIndex
 import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.PathingEntity
 import org.rsmod.game.entity.Player
@@ -55,6 +60,7 @@ import org.rsmod.game.hit.Hit
 import org.rsmod.game.inv.InvObj
 import org.rsmod.game.spot.EntitySpotanim
 import org.rsmod.game.type.obj.ObjType
+import org.rsmod.game.type.util.ParamMap
 import org.rsmod.game.type.walktrig.isType
 import org.rsmod.map.CoordGrid
 import org.rsmod.map.zone.ZoneKey
@@ -62,6 +68,156 @@ import org.rsmod.plugin.scripts.PluginScript
 
 @Execution(ExecutionMode.SAME_THREAD)
 class CombatSpecialAttacksTest {
+    @Test
+    fun GameTestState
+        .`charged crystal halberds use 30 percent energy and boost both large target hits`() =
+        runSpecialsTest { deps ->
+            val tile = CoordGrid(0, 10, 10, 24, 24)
+            val primary =
+                spawnNpc(
+                    tile,
+                    npcTypeFactory.create(id = npcs.combat_dummy.id) {
+                        size = 2
+                        hitpoints = DUMMY_HITPOINTS
+                    },
+                )
+            val bystander = spawnNpc(tile, sweepTarget())
+            player.placeAt(tile.translateZ(-2))
+            player.stats[stats.strength] = 99
+            markMulti(deps, listOf(player.coords, tile))
+
+            for (weapon in
+                listOf(special_objs.crystal_halberd, special_objs.crystal_halberd_2500)) {
+                player.righthand = InvObj(weapon)
+                val spec = deps.registry[InvObj(weapon)] as SpecialAttack.Melee
+                assertEquals(300, spec.energyInHundreds)
+                val normal =
+                    deps.attacks.calculateMeleeMaxHit(
+                        player,
+                        primary,
+                        MeleeAttackType.Stab,
+                        MeleeAttackStyle.Accurate,
+                        1.0,
+                    )
+                val boosted = normal * 11 / 10
+                assertTrue(boosted > normal)
+                val before = primary.hitpoints
+                useMeleeSpecial(deps, weapon, primary, MeleeAttackType.Stab)
+                advance()
+                assertEquals(before - 2 * boosted, primary.hitpoints)
+                assertEquals(DUMMY_HITPOINTS, bystander.hitpoints)
+            }
+        }
+
+    @Test
+    fun GameTestState.`large target rolls use slash defence and reduced second accuracy`() =
+        runSpecialsTest { deps ->
+            val primary = spawnNpc(CoordGrid(0, 10, 10, 24, 24), sweepTarget(size = 2))
+            val weapon = special_objs.crystal_halberd
+            player.placeAt(primary.coords.translateZ(-1))
+            player.stats[stats.attack] = 99
+            player.stats[stats.strength] = 99
+            player.righthand = InvObj(weapon)
+            fun chance(multiplier: Double) =
+                deps.accuracy.getHitChance(
+                    player,
+                    primary,
+                    MeleeAttackType.Stab,
+                    MeleeAttackStyle.Accurate,
+                    MeleeAttackType.Slash,
+                    multiplier,
+                )
+            val threshold = chance(0.75)
+            assertTrue(threshold in 1 until chance(1.0))
+            random.next = threshold
+            random.then = 7
+            random.then = threshold
+            useMeleeSpecial(deps, weapon, primary, MeleeAttackType.Stab)
+            advance()
+            assertEquals(DUMMY_HITPOINTS - 7, primary.hitpoints)
+
+            random.next = MISS_ROLL
+            random.then = threshold - 1
+            random.then = 4
+            useMeleeSpecial(deps, weapon, primary, MeleeAttackType.Stab)
+            advance()
+            assertEquals(DUMMY_HITPOINTS - 11, primary.hitpoints)
+        }
+
+    @ParameterizedTest
+    @CsvSource("0, 2, true", "-2, 0, true", "0, 1, false")
+    fun `small target sweeps only the three facing tiles and reserves the primary slot`(
+        dx: Int,
+        dz: Int,
+        multi: Boolean,
+        state: GameTestState,
+    ) =
+        state.runSpecialsTest { deps ->
+            val tile = CoordGrid(0, 10, 10, 24, 24)
+            val side = tile.translate(if (dx == 0) 1 else 0, if (dz == 0) 1 else 0)
+            val behind = tile.translate(dx, dz)
+            val type = sweepTarget()
+            val others = List(12) { spawnNpc(if (it % 2 == 0) side else tile, type) }
+            val primary = spawnNpc(tile, type)
+            val outside = spawnNpc(behind, type)
+            player.placeAt(tile.translate(-dx, -dz))
+            if (multi) markMulti(deps, listOf(player.coords, tile, side, behind))
+            repeat(if (multi) 10 else 1) {
+                random.then = HIT_ROLL
+                random.then = 1
+            }
+            useMeleeSpecial(deps, special_objs.crystal_halberd, primary, MeleeAttackType.Stab)
+            advance()
+            assertEquals(DUMMY_HITPOINTS - 1, primary.hitpoints)
+            assertEquals(if (multi) 9 else 0, others.count { it.hitpoints == DUMMY_HITPOINTS - 1 })
+            assertEquals(DUMMY_HITPOINTS, outside.hitpoints)
+        }
+
+    @Test
+    fun GameTestState.`Wilderness sweep hits at most three players including the primary`() =
+        runSpecialsTest { deps ->
+            val tile = CoordGrid(3200, 3525)
+            player.placeAt(tile.translateX(-1))
+            val others = List(4) { registerPlayer(tile) }
+            val primary = registerPlayer(tile)
+            val safe = registerPlayer(tile.translateZ(-1))
+            val victims = others + primary + safe + player
+            for (p in victims) {
+                p.setBaseLevel(stats.hitpoints, 99)
+                p.setCurrentLevel(stats.hitpoints, 99)
+            }
+            markMulti(deps, listOf(player.coords, tile, safe.coords))
+            advance() // Let the player registry index the newly logged-in targets.
+            repeat(3) {
+                random.then = HIT_ROLL
+                random.then = 1
+            }
+            useMeleeSpecial(deps, special_objs.crystal_halberd, primary, MeleeAttackType.Stab)
+            advance()
+            assertEquals(98, primary.stats[stats.hitpoints])
+            assertEquals(2, others.count { it.stats[stats.hitpoints] == 98 })
+            assertEquals(99, safe.stats[stats.hitpoints])
+        }
+
+    private fun sweepTarget(size: Int = 1) =
+        npcTypeFactory.create {
+            this.size = size
+            hitpoints = DUMMY_HITPOINTS
+            defence = DUMMY_DEFENCE
+            op[1] = "Attack"
+            defaultMode = NpcMode.None
+            val bonuses = mapOf(params.defence_slash.id to 100)
+            paramMap = ParamMap(bonuses, bonuses)
+        }
+
+    @OptIn(InternalApi::class)
+    private fun GameTestScope.markMulti(deps: SpecialsTestDependencies, tiles: List<CoordGrid>) {
+        for (tile in tiles.distinct()) {
+            allocZoneCollision(tile)
+            deps.areas.registerAll(tile, listOf(areas.multiway.id.toShort()).iterator())
+        }
+    }
+
     @ParameterizedTest
     @CsvSource(
         "false, false, 1, 2, 3",
@@ -522,6 +678,8 @@ class CombatSpecialAttacksTest {
     @Inject
     constructor(
         val registry: SpecialAttackRegistry,
+        val areas: AreaIndex,
+        val accuracy: PvNMeleeAccuracy,
         val attacks: PlayerAttackManager,
         val zones: ZoneUpdateMap,
     )
