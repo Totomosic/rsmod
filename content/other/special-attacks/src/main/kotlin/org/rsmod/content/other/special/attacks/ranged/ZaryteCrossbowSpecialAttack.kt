@@ -52,7 +52,7 @@ constructor(
                 special_objs.ruby_dragon_bolts_e
             else special_objs.ruby_bolts_e
         anim(special_seqs.evoke)
-        soundSynth(SpecialAttackSynths.evoke)
+        soundSynth(SpecialAttackSynths.bloodForfeit)
         val projectile =
             combat.spawnProjectile(player, target, special_spots.evoke_travel, projanims.bolt)
         val damage = rollShot(target, attack, InvObj(bolt), projectile.clientCycles)
@@ -107,7 +107,6 @@ constructor(
             val damage = minOf(hp * 22 / 100, cap)
             takeInstantHit(HitType.Typeless, cost)
             target.spotanim(special_spots.blood_forfeit, delay = clientDelay)
-            soundSynth(SpecialAttackSynths.bloodForfeit, delay = clientDelay)
             combat.recordDamageRoll(player, target, damage, DamageRoll(damage..damage))
             return damage
         }

@@ -146,6 +146,7 @@ class CombatSpecialAttacksTest {
             random.next = MISS_ROLL
             random.then = roll
             useEvoke(deps, victim)
+            assertEquals(listOf(SynthSound(2911, 1, 0)), client.filterIsInstance<SynthSound>())
             advance(ticks = 4)
             val hp = if (pvp) 90 else DUMMY_HITPOINTS
             val remaining = if (victim is Player) victim.stats[stats.hitpoints] else npc.hitpoints
