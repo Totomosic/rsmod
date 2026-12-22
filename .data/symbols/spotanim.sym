@@ -3458,3 +3458,15 @@
 4424	obligator_thrust_uncharged_0
 4425	obligator_thrust_charged_1
 4426	obligator_thrust_uncharged_1
+4427	zorya_tome_proj
+4428	zorya_tome_flow_proj
+4429	zorya_tome_hit
+4430	zorya_tome_flow_hit
+4431	zorya_tome_followup_hit
+4432	zorya_tome_flow_cast
+4433	zorya_tome_cast
+4434	zorya_tome_flow_cast_b
+4435	zorya_tome_cast_b
+4437	ascension_bolt_plain
+4438	ascension_bolt_onyx
+4439	ascension_bolt_diamond

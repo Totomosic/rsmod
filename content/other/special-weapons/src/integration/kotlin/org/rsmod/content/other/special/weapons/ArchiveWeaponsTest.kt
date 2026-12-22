@@ -7,7 +7,9 @@ import com.google.inject.Provides
 import com.google.inject.Scopes
 import jakarta.inject.Inject
 import kotlin.reflect.KClass
+import net.rsprot.protocol.game.outgoing.sound.SynthSound
 import net.rsprot.protocol.game.outgoing.zone.payload.MapProjAnimV2
+import net.rsprot.protocol.game.outgoing.zone.payload.SoundArea
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -22,6 +24,7 @@ import org.rsmod.api.combat.weapon.WeaponSpeeds
 import org.rsmod.api.combat.weapon.scripts.WeaponAttackStylesScript
 import org.rsmod.api.combat.weapon.styles.AttackStyles
 import org.rsmod.api.combat.weapon.types.AttackTypes
+import org.rsmod.api.config.ItemAssets
 import org.rsmod.api.config.ObligatorVisuals
 import org.rsmod.api.config.refs.areas
 import org.rsmod.api.config.refs.npcs
@@ -68,6 +71,21 @@ import org.rsmod.map.zone.ZoneKey
 import org.rsmod.plugin.scripts.PluginScript
 
 class ArchiveWeaponsTest {
+    @Test
+    fun GameTestState.`shard graphics follow the expanded pack without changing the item`() =
+        runArchive { d ->
+            val shard = d.types[items.ascension_shards]
+            val appearance =
+                listOf(shard.model, shard.zoom2d, shard.xan2d, shard.yan2d, shard.xof2d, shard.yof2d)
+            val expected =
+                if (ItemAssets.enabled) listOf(62111, 1800, 414, 1944, 3, 0)
+                else listOf(37961, 1032, 700, 54, -1, -1)
+            assertEquals(expected, appearance)
+            assertEquals("Ascension shards", shard.name)
+            assertTrue(shard.stackable)
+            assertEquals(1000, shard.cost)
+        }
+
     @ParameterizedTest
     @CsvSource("1, 1", "2, 1", "3, 1", "4, 1", "5, 2", "6, 2", "7, 2", "8, 2")
     fun `tome projectiles take one tick through four tiles and two ticks beyond`(
@@ -87,12 +105,55 @@ class ArchiveWeaponsTest {
                 checkNotNull(d.zoneUpdates[ZoneKey.from(player.coords)])
                     .filterIsInstance<MapProjAnimV2>()
                     .single()
+            if (ItemAssets.enabled) {
+                assertEquals(if (mode == "special") 4428 else 4427, projectile.id)
+                assertEquals(30, projectile.startTime)
+                assertEquals(35 + 5 * distance, projectile.endTime)
+                assertEquals(140, projectile.startHeight)
+                assertEquals(124, projectile.endHeight)
+                assertEquals(25, projectile.angle)
+                assertEquals(75, projectile.progress)
+                val impact = when (mode) {
+                    "special" -> 4430
+                    "empowered" -> 4431
+                    else -> 4429
+                }
+                assertEquals(listOf(impact), npc.pendingSpotanims.toLongArray().map { EntitySpotanim(it).id })
+            }
             assertEquals(travelTicks, projectile.endTime / 30)
             assertTrue(projectile.startTime < projectile.endTime)
             advance(ticks = travelTicks)
             assertEquals(1000, npc.hitpoints)
             advance()
             assertEquals(995, npc.hitpoints)
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource("0, true, false", "0, false, true", "1, true, true", "1, false, false")
+    fun `Tome uses its own body and form visuals when enabled`(
+        body: Int, charged: Boolean, special: Boolean, state: GameTestState,
+    ) = state.runArchive { d ->
+        val npc = dummy()
+        val item = if (charged) items.zoryas_tome else items.zoryas_tome_uncharged
+        equip(item)
+        player.appearance.bodyType = body
+        random.next = 0
+        random.then = 5
+        cast(d, npc, special)
+        val native = ItemAssets.enabled
+        val type = d.types[item]
+        assertEquals(if (native) 62109 else 35744, type.model)
+        assertEquals(if (native) 62542 else 35372, type.manwear)
+        assertEquals(if (native) 62542 else 39555, type.womanwear)
+        if (native) {
+            assertEquals(if (charged) 34 else 0, type.zan2d)
+            assertEquals(if (charged) 0 else -35, type.ambient)
+            val anim = (if (special) 15140 else 15139) + 7 * body
+            val fx = (if (special) 4432 else 4433) + 2 * body
+            assertEquals(anim, player.pendingSequence.id)
+            assertEquals(listOf(fx), player.pendingSpotanims.toLongArray().map { EntitySpotanim(it).id })
+            assertEquals(15135 + 7 * body, ObligatorVisuals.sequence(type.param(params.bas_readyanim).id, body))
         }
     }
 
@@ -426,6 +487,19 @@ class ArchiveWeaponsTest {
         val npc = dummy()
         random.next = 0
         melee(d, npc, smash)
+        val privateSounds = client.mapOf<SynthSound, Pair<Int, Int>> { it.id to it.delay }
+        val areaSounds =
+            d.zoneUpdates[ZoneKey.from(player.coords)]?.filterIsInstance<SoundArea>().orEmpty()
+        if (ItemAssets.enabled) {
+            val expected =
+                if (smash) listOf(12652 to 6, 12653 to 30)
+                else listOf(12657 to 11, 12654 to 26, 12655 to 30)
+            assertEquals(expected, privateSounds)
+            assertTrue(areaSounds.isEmpty())
+        } else {
+            assertTrue(privateSounds.isEmpty())
+            assertEquals(listOf(if (smash) 3551 else 2549), areaSounds.map { it.id })
+        }
         val anim = if (native) (if (smash) 15122 else 15123) + body * 8 else if (smash) 390 else 8288
         assertEquals(anim, player.pendingSequence.id)
         val effects = player.pendingSpotanims.toLongArray().map { EntitySpotanim(it).id }

@@ -12519,6 +12519,13 @@
 12525	human_walk_60
 12526	human_eat_withsound
 12527	human_stamp_merge
+15110	ascension_ready
+15111	ascension_walk
+15112	ascension_run
+15113	ascension_left
+15114	ascension_left_pvn
+15115	ascension_right
+15116	ascension_right_pvn
 15118	obligator_ready
 15119	obligator_walk
 15120	obligator_back
@@ -12528,3 +12535,12 @@
 15130	obligator_smash_1
 15131	obligator_thrust_1
 15133	obligator_block
+15135	zorya_tome_ready
+15136	zorya_tome_walk
+15137	zorya_tome_back
+15138	zorya_tome_run
+15139	zorya_tome_cast
+15140	zorya_tome_flow
+15141	zorya_tome_defend
+15146	zorya_tome_cast_b
+15147	zorya_tome_flow_b

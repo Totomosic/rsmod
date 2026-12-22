@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 import org.openrs2.cache.Cache
+import org.rsmod.api.config.ItemAssets
 import org.rsmod.api.config.ObligatorVisuals
 import org.rsmod.server.shared.DirectoryConstants
 
@@ -16,14 +17,16 @@ import org.rsmod.server.shared.DirectoryConstants
  * Offline and opt-in. This task does not fetch assets, touch network config, or replace vanilla.
  */
 fun main(args: Array<String>) {
-    require(args.size == 1) { "Supply a local asset pack you have permission to use." }
-    prepareOverlay(DirectoryConstants.CACHE_PATH, Path.of(args.single()))
+    val full = args.size == 2 && args[0] == "--item-assets"
+    require(args.size == 1 || full) { "Supply a local asset pack you have permission to use." }
+    prepareOverlay(DirectoryConstants.CACHE_PATH, Path.of(args.last()), full = full)
 }
 
 internal fun prepareOverlay(
     root: Path,
     supplied: Path,
     expectedBaseDigest: String = "f8082e70441afd764931331d6cd1b93eb34c1398d383036d3ed9ba97ec670b34",
+    full: Boolean = false,
 ) {
     val base = root.resolve("vanilla")
     val source = supplied.toRealPath()
@@ -41,6 +44,7 @@ internal fun prepareOverlay(
                 check(sha256(target.read(ArtKey(7, 38832, 0))) == expectedBaseDigest) {
                     "Unrecognised base cache: expected the pinned rev-233 base"
                 }
+                val planner = if (full) ItemAssetPack::plan else ObligatorArt::plan
                 val plan =
                     if (
                         Files.isRegularFile(source.resolve("main_file_cache.dat2"), NOFOLLOW_LINKS)
@@ -49,14 +53,14 @@ internal fun prepareOverlay(
                         // the user's input.
                         val scratch = Files.createTempDirectory(root, ".obligator-input-")
                         try {
-                            copyDiskCache(source, scratch, setOf(0, 1, 2, 7, 255))
+                            copyDiskCache(source, scratch, if (full) setOf(0, 1, 2, 4, 7, 255) else setOf(0, 1, 2, 7, 255))
                             Cache.open(scratch).use { donor ->
-                                ObligatorArt.plan(CacheAssets(donor), target)
+                                planner(CacheAssets(donor), target)
                             }
                         } finally {
                             @OptIn(ExperimentalPathApi::class) scratch.deleteRecursively()
                         }
-                    } else ObligatorArt.plan(LooseAssets(source), target)
+                    } else planner(LooseAssets(source), target)
                 plan.forEach { (key, bytes) -> target.write(key, bytes) }
                 plan.mapValues { sha256(it.value) }
             }
@@ -67,6 +71,7 @@ internal fun prepareOverlay(
             }
         }
         Files.writeString(stage.resolve(ObligatorVisuals.MARKER), "rev233/obligator-v1\n")
+        if (full) Files.writeString(stage.resolve(ItemAssets.MARKER), ItemAssets.VERSION)
         Files.move(stage, output, ATOMIC_MOVE)
         println(
             "Verified " +

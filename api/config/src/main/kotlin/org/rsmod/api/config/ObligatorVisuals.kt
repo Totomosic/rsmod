@@ -20,6 +20,7 @@ public object ObligatorVisuals {
             when (id) {
                 in 15118..15123 -> id + 8
                 15133 -> 15134
+                in 15135..15141 -> id + 7 // Tome body B idle/locomotion, attack and defend.
                 else -> id
             }
 }
