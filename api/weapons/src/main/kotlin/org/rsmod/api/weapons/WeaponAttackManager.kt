@@ -18,6 +18,7 @@ import org.rsmod.game.proj.ProjAnim
 import org.rsmod.game.type.obj.ObjType
 import org.rsmod.game.type.obj.ObjTypeList
 import org.rsmod.game.type.proj.ProjAnimType
+import org.rsmod.game.type.seq.SeqType
 import org.rsmod.game.type.spot.SpotanimType
 import org.rsmod.game.type.synth.SynthType
 
@@ -80,6 +81,14 @@ constructor(private val objTypes: ObjTypeList, private val manager: PlayerAttack
      */
     public fun playWeaponFx(access: ProtectedAccess, attack: CombatAttack.Melee) {
         manager.playWeaponFx(access.player, attack)
+    }
+
+    public fun playWeaponFx(
+        access: ProtectedAccess,
+        attack: CombatAttack.Melee,
+        overrideAnim: SeqType?,
+    ) {
+        manager.playWeaponFx(access.player, attack, overrideAnim)
     }
 
     /**

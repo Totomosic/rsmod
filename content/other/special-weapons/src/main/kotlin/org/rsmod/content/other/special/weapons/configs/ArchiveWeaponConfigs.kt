@@ -1,6 +1,7 @@
 package org.rsmod.content.other.special.weapons.configs
 
 import org.rsmod.api.combat.commons.styles.AttackStyle
+import org.rsmod.api.config.ObligatorVisuals
 import org.rsmod.api.config.refs.params
 import org.rsmod.api.config.refs.stats
 import org.rsmod.api.config.refs.synths
@@ -30,6 +31,22 @@ object ArchiveWeaponVars : VarObjBitBuilder() {
 }
 
 internal object ArchiveWeaponSeqs : SeqReferences() {
+    val native =
+        if (ObligatorVisuals.enabled)
+            listOf(
+                    "ready",
+                    "walk",
+                    "back",
+                    "run",
+                    "smash",
+                    "thrust",
+                    "block",
+                    "smash_1",
+                    "thrust_1",
+                )
+                .associateWith { find("obligator_" + it) }
+        else emptyMap()
+
     val cast = find("human_castwave_staff")
     val stab = find("human_dhunter_lance_attack")
     val slash = find("human_sword_slash")
@@ -45,6 +62,13 @@ internal object ArchiveWeaponSeqs : SeqReferences() {
 }
 
 internal object ArchiveWeaponSpots : SpotanimReferences() {
+    val thrust =
+        if (ObligatorVisuals.enabled)
+            listOf("charged_0", "uncharged_0", "charged_1", "uncharged_1").map {
+                find("obligator_thrust_" + it)
+            }
+        else emptyList()
+
     val cast = find("sanguinesti_staff_casting")
     val travel = find("sanguinesti_staff_travel")
     val impact = find("sanguinesti_staff_impact")
@@ -151,6 +175,7 @@ internal object ArchiveWeaponBuilds : ObjBuilder() {
                 param[params.attack_sound_stance4] = ArchiveWeaponSynths.slash
                 param[params.defend_anim] = ArchiveWeaponSeqs.sword_block
                 param[params.equipment_sound] = ArchiveWeaponSynths.sword_equip
+                if (ObligatorVisuals.enabled) applyObligatorVisuals(charged)
             }
         }
         // Ascension shards use an existing shard model in this revision.
@@ -169,6 +194,32 @@ internal object ArchiveWeaponBuilds : ObjBuilder() {
             stockmarket = true
             iop5 = "Drop"
         }
+    }
+
+    private fun ObjPluginBuilder.applyObligatorVisuals(charged: Boolean) {
+        // These two local ids avoid unrelated rev-233 models at donor ids 51419/51420.
+        model = if (charged) 62000 else 62001
+        manwear = if (charged) 62543 else 62545
+        womanwear = if (charged) 62544 else 62546
+        zoom2d = 1415
+        xan2d = 612
+        yan2d = 2039
+        xof2d = -7
+        yof2d = 5
+        ambient = if (charged) 30 else 0
+        contrast = if (charged) 10 else 0
+        val seq = ArchiveWeaponSeqs.native
+        param[params.bas_readyanim] = seq.getValue("ready")
+        param[params.bas_turnonspot] = seq.getValue("walk")
+        param[params.bas_walk_f] = seq.getValue("walk")
+        param[params.bas_walk_l] = seq.getValue("walk")
+        param[params.bas_walk_r] = seq.getValue("walk")
+        param[params.bas_walk_b] = seq.getValue("back")
+        param[params.bas_running] = seq.getValue("run")
+        param[params.attack_anim_stance1] = seq.getValue("thrust")
+        param[params.attack_anim_stance2] = seq.getValue("thrust")
+        param[params.attack_anim_stance4] = seq.getValue("smash")
+        param[params.defend_anim] = seq.getValue("block")
     }
 
     private fun ObjPluginBuilder.common(title: String, charged: Boolean, tome: Boolean) {

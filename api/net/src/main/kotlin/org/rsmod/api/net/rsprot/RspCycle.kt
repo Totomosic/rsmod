@@ -12,6 +12,7 @@ import net.rsprot.protocol.game.outgoing.map.util.RebuildRegionZone
 import net.rsprot.protocol.game.outgoing.map.util.XteaProvider
 import net.rsprot.protocol.game.outgoing.worldentity.SetActiveWorldV2
 import net.rsprot.protocol.message.OutgoingGameMessage
+import org.rsmod.api.config.ObligatorVisuals
 import org.rsmod.api.config.refs.baseanimsets
 import org.rsmod.api.config.refs.params
 import org.rsmod.api.player.righthand
@@ -247,7 +248,11 @@ class RspCycle(
         when (pendingSequence) {
             EntitySeq.NULL -> return
             EntitySeq.ZERO -> playerExtendedInfo.setSequence(-1, 0)
-            else -> playerExtendedInfo.setSequence(pendingSequence.id, pendingSequence.delay)
+            else ->
+                playerExtendedInfo.setSequence(
+                    ObligatorVisuals.sequence(pendingSequence.id, appearance.bodyType),
+                    pendingSequence.delay,
+                )
         }
     }
 
@@ -368,13 +373,20 @@ class RspCycle(
             runningAnim = transmog.runAnim
         } else if (weapon != null) {
             val type = objTypes[weapon]
-            readyAnim = type.param(params.bas_readyanim).id
-            turnOnSpotAnim = type.param(params.bas_turnonspot).id
-            walkForwardAnim = type.param(params.bas_walk_f).id
-            walkBackAnim = type.param(params.bas_walk_b).id
-            walkLeftAnim = type.param(params.bas_walk_l).id
-            walkRightAnim = type.param(params.bas_walk_r).id
-            runningAnim = type.param(params.bas_running).id
+            readyAnim =
+                ObligatorVisuals.sequence(type.param(params.bas_readyanim).id, appearance.bodyType)
+            turnOnSpotAnim =
+                ObligatorVisuals.sequence(type.param(params.bas_turnonspot).id, appearance.bodyType)
+            walkForwardAnim =
+                ObligatorVisuals.sequence(type.param(params.bas_walk_f).id, appearance.bodyType)
+            walkBackAnim =
+                ObligatorVisuals.sequence(type.param(params.bas_walk_b).id, appearance.bodyType)
+            walkLeftAnim =
+                ObligatorVisuals.sequence(type.param(params.bas_walk_l).id, appearance.bodyType)
+            walkRightAnim =
+                ObligatorVisuals.sequence(type.param(params.bas_walk_r).id, appearance.bodyType)
+            runningAnim =
+                ObligatorVisuals.sequence(type.param(params.bas_running).id, appearance.bodyType)
         } else {
             val default = baseanimsets.human_default
             readyAnim = default.readyAnim.id

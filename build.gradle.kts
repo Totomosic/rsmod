@@ -54,6 +54,15 @@ tasks.register<JavaExec>("downloadCache") {
     doLast { logger.lifecycle("Cache download completed.") }
 }
 
+tasks.register<JavaExec>("prepareObligatorAssets") {
+    group = "cache"
+    description = "Prepare an optional offline Obligator asset overlay, without changing vanilla."
+    mainClass.set("org.rsmod.server.install.PrepareObligatorAssetsKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    val source = providers.gradleProperty("obligatorSource")
+    doFirst { args(source.orNull ?: error("Supply -PobligatorSource=/path/to/licensed/cache-or-pack")) }
+}
+
 tasks.register<JavaExec>("packCache") {
     group = "cache"
     description = "Runs the cache packer task."
