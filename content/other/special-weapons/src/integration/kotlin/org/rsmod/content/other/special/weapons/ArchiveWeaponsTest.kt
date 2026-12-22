@@ -22,6 +22,7 @@ import org.rsmod.api.combat.weapon.WeaponSpeeds
 import org.rsmod.api.combat.weapon.scripts.WeaponAttackStylesScript
 import org.rsmod.api.combat.weapon.styles.AttackStyles
 import org.rsmod.api.combat.weapon.types.AttackTypes
+import org.rsmod.api.config.ObligatorVisuals
 import org.rsmod.api.config.refs.areas
 import org.rsmod.api.config.refs.npcs
 import org.rsmod.api.config.refs.objs
@@ -57,6 +58,7 @@ import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.npc.NpcMode
 import org.rsmod.game.hit.Hit
 import org.rsmod.game.inv.InvObj
+import org.rsmod.game.spot.EntitySpotanim
 import org.rsmod.game.type.obj.ObjType
 import org.rsmod.game.type.obj.ObjTypeList
 import org.rsmod.game.type.obj.Wearpos
@@ -394,9 +396,43 @@ class ArchiveWeaponsTest {
             }
             assertEquals(34715, items.obligator.id)
             assertEquals(34725, items.zoryas_tome.id)
-            assertEquals(8288, d.types[items.obligator].param(params.attack_anim_stance1).id)
-            assertEquals(390, d.types[items.obligator].param(params.attack_anim_stance4).id)
+            val type = d.types[items.obligator]
+            val native = ObligatorVisuals.enabled
+            assertEquals(if (native) 15123 else 8288, type.param(params.attack_anim_stance1).id)
+            assertEquals(if (native) 15123 else 8288, type.param(params.attack_anim_stance2).id)
+            assertEquals(if (native) 15122 else 390, type.param(params.attack_anim_stance4).id)
         }
+
+    @ParameterizedTest
+    @CsvSource(
+        "0, true, false", "0, false, false", "1, true, false", "1, false, false",
+        "0, true, true", "0, false, true", "1, true, true", "1, false, true",
+    )
+    fun `equipped model and actual attack outputs match active pack and player body`(
+        body: Int,
+        charged: Boolean,
+        smash: Boolean,
+        state: GameTestState,
+    ) = state.runArchive(ConstantDamage(1)) { d ->
+        val item = if (charged) items.obligator else items.obligator_uncharged
+        equip(item)
+        player.appearance.bodyType = body
+        val type = d.types[item]
+        val native = ObligatorVisuals.enabled
+        val variant = if (charged) 0 else 1
+        assertEquals(if (native) 62000 + variant else 38832, type.model)
+        assertEquals(if (native) 62543 + variant * 2 else 38829, type.manwear)
+        assertEquals(if (native) 62544 + variant * 2 else 38827, type.womanwear)
+        val npc = dummy()
+        random.next = 0
+        melee(d, npc, smash)
+        val anim = if (native) (if (smash) 15122 else 15123) + body * 8 else if (smash) 390 else 8288
+        assertEquals(anim, player.pendingSequence.id)
+        val effects = player.pendingSpotanims.toLongArray().map { EntitySpotanim(it).id }
+        val expectedEffects = if (native && !smash) listOf(4423 + body * 2 + variant) else emptyList()
+        assertEquals(expectedEffects, effects)
+        assertEquals(if (smash) 3 else 5, player.actionDelay - player.currentMapClock)
+    }
 
     @Test
     fun GameTestState.`special and empowered casts gain one hundred fifty percent accuracy`() =
