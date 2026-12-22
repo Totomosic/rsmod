@@ -158,11 +158,11 @@ class ArchiveWeaponsTest {
     }
 
     @Test
-    fun GameTestState.`both tome forms have the same range as Eye of Ayak`() = runArchive { d ->
+    fun GameTestState.`both tome forms reach one tile farther than Eye of Ayak`() = runArchive { d ->
         val eyeRange = d.types[special_weapon_objs.eye_of_ayak].param(params.attackrange)
         assertEquals(6, eyeRange)
         for (tome in listOf(items.zoryas_tome, items.zoryas_tome_uncharged)) {
-            assertEquals(eyeRange, d.types[tome].param(params.attackrange))
+            assertEquals(eyeRange + 1, d.types[tome].param(params.attackrange))
             assertEquals(AttackStyle.LongrangeMagic, d.styles.resolve(d.types[tome], 3))
         }
     }

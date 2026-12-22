@@ -38,14 +38,20 @@ class WeaponAttackRangeTest {
     }
 
     @Test
-    fun GameTestState.`both tome forms match Eye of ayak range on accurate and longrange`() =
+    fun GameTestState.`both tome forms reach seven tiles on accurate and nine on longrange`() =
         runGameTest {
             for (name in listOf("zoryas_tome", "zoryas_tome_uncharged")) {
                 val tome = findObjType { it.internalName == name }.single()
                 player.righthand = InvObj(tome)
                 player.withProtectedAccess {
-                    assertEquals(6, weaponAttackRange(AttackStyle.AccurateMagic))
-                    assertEquals(8, weaponAttackRange(AttackStyle.LongrangeMagic))
+                    val accurate = attackRange(AttackStyle.AccurateMagic)
+                    val longrange = attackRange(AttackStyle.LongrangeMagic)
+                    assertEquals(7, accurate)
+                    assertEquals(9, longrange)
+                    assertTrue(isWithinDistance(coords.translateZ(7), accurate))
+                    assertFalse(isWithinDistance(coords.translateZ(8), accurate))
+                    assertTrue(isWithinDistance(coords.translateZ(9), longrange))
+                    assertFalse(isWithinDistance(coords.translateZ(10), longrange))
                 }
             }
         }
