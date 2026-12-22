@@ -133,7 +133,7 @@ internal object ArchiveWeaponBuilds : ObjBuilder() {
                 desc = "The book is weighed down by all the knowledge it contains."
                 weaponCategory = WeaponCategory.PoweredStaff.id
                 param[params.attackrate] = 3
-                param[params.attackrange] = 6
+                param[params.attackrange] = 7
                 param[params.statreq1_skill] = stats.magic
                 param[params.statreq1_level] = 85
                 param[params.attack_magic] = 45
