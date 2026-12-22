@@ -21,6 +21,7 @@ import org.rsmod.api.combat.weapon.scripts.WeaponAttackStylesScript
 import org.rsmod.api.combat.weapon.scripts.WeaponAttackTypesScript
 import org.rsmod.api.combat.weapon.styles.AttackStyles
 import org.rsmod.api.combat.weapon.types.AttackTypes
+import org.rsmod.api.config.ItemAssets
 import org.rsmod.api.config.refs.npcs
 import org.rsmod.api.config.refs.objs
 import org.rsmod.api.config.refs.params
@@ -87,6 +88,15 @@ class ToxicBlowpipeTest {
                     checkNotNull(deps.zoneUpdates[ZoneKey.from(player.coords)])
                         .filterIsInstance<MapProjAnimV2>()
                         .single()
+                val native = ItemAssets.enabled && pipe != objs.toxic_blowpipe
+                assertEquals(if (native) 4437 else 1122, projectile.id)
+                if (native) {
+                    assertEquals(15116, player.pendingSequence.id)
+                    val view = deps.objTypes[pipe]
+                    assertEquals(62123, view.model)
+                    assertEquals(62547, view.manwear)
+                    assertEquals(62548, view.womanwear)
+                }
                 assertEquals(travelTicks, projectile.endTime / 30)
                 assertTrue(projectile.startTime < projectile.endTime)
                 assertEquals(travelTicks + 1, npc.pendingHits().single().second)
@@ -397,7 +407,9 @@ class ToxicBlowpipeTest {
                             .filterIsInstance<SoundArea>()
                             .single()
                     assertEquals(0, sound.delay)
-                    assertEquals(synths.dart.id, sound.id)
+                    val native = ItemAssets.enabled && pipe == objs.blazing_blowpipe
+                    assertEquals(if (native) 12648 else synths.dart.id, sound.id)
+                    if (native) assertEquals(if (playerTarget) 15115 else 15116, player.pendingSequence.id)
                     assertEquals(1, sound.loops)
                     assertEquals(ZoneGrid.from(player.coords).x, sound.xInZone)
                     assertEquals(ZoneGrid.from(player.coords).z, sound.zInZone)
@@ -410,6 +422,27 @@ class ToxicBlowpipeTest {
             }
         }
     }
+
+    @Test
+    fun GameTestState.`ascension alternates hands across targets without changing ammo`() =
+        runBlowpipeTest { deps ->
+            val first = spawnDummy()
+            val second = spawnNpc(first.coords.translateX(1), dummy)
+            val ammo = InvObj(objs.dragon_arrow, 37)
+            player.quiver = ammo
+            equip(pipe = objs.blazing_blowpipe)
+            val clips = mutableListOf<Int>()
+            for (target in listOf(first, second, first)) {
+                // Hand the previous sequence to the client before another shot in this test.
+                player.resetAnim()
+                rollShot(damage = 7)
+                shoot(deps, target)
+                clips += player.pendingSequence.id
+            }
+            if (ItemAssets.enabled) assertEquals(listOf(15116, 15114, 15116), clips)
+            else assertEquals(1, clips.distinct().size)
+            assertEquals(ammo, player.quiver)
+        }
 
     @Test
     fun GameTestState.`ascension crossbows use light ranged attacks with six tile range`() =
@@ -610,11 +643,11 @@ class ToxicBlowpipeTest {
                 val projectiles =
                     checkNotNull(deps.zoneUpdates[ZoneKey.from(player.coords)])
                         .filterIsInstance<MapProjAnimV2>()
-                assertTrue(
-                    projectiles.all {
-                        it.id == deps.objTypes[objs.dragon_dart].param(params.proj_travel).id
-                    }
-                )
+                val ascension = pipe == objs.blazing_blowpipe || pipe == objs.blazing_blowpipe_uncharged
+                // The actual ammo stays dragon darts; only the rendered projectile is substituted.
+                val visual = if (ItemAssets.enabled && ascension) 4437
+                    else deps.objTypes[objs.dragon_dart].param(params.proj_travel).id
+                assertEquals(List(4) { visual }, projectiles.map { it.id })
                 assertEquals("Wield", deps.objTypes[pipe].iop[1])
                 assertTrue(deps.objTypes[pipe].iop.none { it == "Load" || it == "Unload" })
                 if (pipe == objs.toxic_blowpipe || pipe == objs.toxic_blowpipe_uncharged) {

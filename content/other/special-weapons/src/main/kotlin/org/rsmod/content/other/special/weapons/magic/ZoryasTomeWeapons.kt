@@ -4,6 +4,7 @@ import jakarta.inject.Inject
 import jakarta.inject.Singleton
 import java.util.WeakHashMap
 import org.rsmod.api.combat.commons.CombatAttack
+import org.rsmod.api.config.ItemAssets
 import org.rsmod.api.player.protect.ProtectedAccess
 import org.rsmod.api.player.stat.magicLvl
 import org.rsmod.api.specials.SpecialAttackManager
@@ -22,6 +23,7 @@ import org.rsmod.content.other.special.weapons.configs.ArchiveWeaponSynths
 import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.PathingEntity
 import org.rsmod.game.entity.Player
+import org.rsmod.game.type.synth.SynthType
 
 class ZoryasTomeWeapons @Inject constructor(private val combat: ZoryasTomeCombat) :
     WeaponMap, SpecialAttackMap {
@@ -118,13 +120,22 @@ constructor(private val manager: WeaponAttackManager, private val buffs: ZoryasT
             if (special && accurate) remaining = (remaining + 3).coerceAtMost(5)
             buffs.update(player, remaining)
             manager.setNextAttackDelay(this, if (empowered) 2 else 3)
-            anim(ArchiveWeaponSeqs.cast)
-            spotanim(ArchiveWeaponSpots.cast)
+            val native = ItemAssets.enabled
+            val body = if (player.appearance.bodyType == 1) "_b" else ""
+            val seqKey = (if (special) "flow" else "cast") + body
+            val castKey = (if (special) "flow_cast" else "cast") + body
+            anim(if (native) ArchiveWeaponSeqs.tome.getValue(seqKey) else ArchiveWeaponSeqs.cast)
+            spotanim(if (native) ArchiveWeaponSpots.tome.getValue(castKey) else ArchiveWeaponSpots.cast)
+            // Observed server cues target the attacker, not every nearby player. Buffed
+            // ordinary casts still use the ordinary animation, sound and flying projectile.
+            if (native) soundSynth(if (special) flowSound else castSound)
+            val legacySound = if (native) null else ArchiveWeaponSynths.cast
             val projectile =
                 manager.spawnProjectile(
                     this,
                     target,
-                    ArchiveWeaponSpots.travel,
+                    if (native) ArchiveWeaponSpots.tome.getValue(if (special) "flow_proj" else "proj")
+                    else ArchiveWeaponSpots.travel,
                     ArchiveWeaponProjs.tome,
                 )
             val (serverDelay, clientDelay) = projectile.magicDurations
@@ -133,7 +144,7 @@ constructor(private val manager: WeaponAttackManager, private val buffs: ZoryasT
                     this,
                     target,
                     clientDelay,
-                    ArchiveWeaponSynths.cast,
+                    legacySound,
                     soundRadius = 10,
                 )
                 manager.queueSplashHit(this, target, clientDelay, serverDelay)
@@ -144,9 +155,15 @@ constructor(private val manager: WeaponAttackManager, private val buffs: ZoryasT
                     this,
                     target,
                     clientDelay,
-                    ArchiveWeaponSynths.cast,
+                    legacySound,
                     soundRadius = 10,
-                    hitSpot = ArchiveWeaponSpots.impact,
+                    hitSpot = if (!native) ArchiveWeaponSpots.impact else ArchiveWeaponSpots.tome.getValue(
+                        when {
+                            special -> "flow_hit"
+                            empowered -> "followup_hit"
+                            else -> "hit"
+                        }
+                    ),
                     hitSpotHeight = 124,
                     hitSound = null,
                 )
@@ -156,4 +173,9 @@ constructor(private val manager: WeaponAttackManager, private val buffs: ZoryasT
             manager.continueCombat(this, target)
             true
         }
+    private companion object {
+        val castSound = SynthType(12662, "zorya_tome_standard_attack")
+        val flowSound = SynthType(12661, "zorya_tome_special_attack")
+    }
+
 }

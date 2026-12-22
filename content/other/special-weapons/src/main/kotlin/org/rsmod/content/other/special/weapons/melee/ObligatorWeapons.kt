@@ -7,6 +7,7 @@ import org.rsmod.api.combat.commons.CombatAttack
 import org.rsmod.api.combat.commons.CombatStance
 import org.rsmod.api.combat.commons.rollDamage
 import org.rsmod.api.combat.commons.types.MeleeAttackType
+import org.rsmod.api.config.ItemAssets
 import org.rsmod.api.config.refs.areas
 import org.rsmod.api.config.refs.params
 import org.rsmod.api.config.refs.varbits
@@ -29,6 +30,7 @@ import org.rsmod.game.entity.PathingEntity
 import org.rsmod.game.entity.Player
 import org.rsmod.game.hit.HitType
 import org.rsmod.game.interact.InteractionOp
+import org.rsmod.game.type.synth.SynthType
 import org.rsmod.game.type.hunt.HuntVis
 import org.rsmod.map.CoordGrid
 
@@ -107,11 +109,17 @@ constructor(
         }
 
         private fun ProtectedAccess.playObligatorFx(attack: CombatAttack.Melee, thrust: Boolean) {
-            val alternate =
-                if (player.appearance.bodyType == 1)
-                    ArchiveWeaponSeqs.native[if (thrust) "thrust_1" else "smash_1"]
-                else null
-            manager.playWeaponFx(this, attack, alternate)
+            val style = if (thrust) "thrust" else "smash"
+            val bodyStyle = if (player.appearance.bodyType == 1) "${style}_1" else style
+            if (ItemAssets.enabled) {
+                // These are private server cues, not area sounds or per-victim hit effects.
+                anim(ArchiveWeaponSeqs.native.getValue(bodyStyle))
+                val cues = if (thrust) thrustSounds else smashSounds
+                for ((synth, delay) in cues) soundSynth(synth, delay = delay)
+            } else {
+                // A visuals-only or vanilla cache does not contain the new synths.
+                manager.playWeaponFx(this, attack, ArchiveWeaponSeqs.native[bodyStyle])
+            }
             if (!thrust || ArchiveWeaponSpots.thrust.isEmpty()) return
             val chargeOffset = if (attack.weapon?.id == ArchiveWeaponObjs.obligator.id) 0 else 1
             val bodyOffset = if (player.appearance.bodyType == 1) 2 else 0
@@ -215,6 +223,20 @@ constructor(
     }
 
     companion object {
+        // Delays are client cycles, not game ticks. Captured timings are documented in
+        // https://github.com/scimgg/scimgg/blob/main/docs/research/fractured-archive-weapons.md#obligator
+        private val thrustSounds =
+            listOf(
+                SynthType(12657, "tfa_obligator_multihit_prep_01") to 11,
+                SynthType(12654, "tfa_obligator_multihit_magic_stretch_01") to 26,
+                SynthType(12655, "tfa_obligator_multihit_metal_impact_01") to 30,
+            )
+        private val smashSounds =
+            listOf(
+                SynthType(12652, "tfa_obligator_attack_prep_02") to 6,
+                SynthType(12653, "tfa_obligator_attack_whoosh_01") to 30,
+            )
+
         /** The first tile is the nearest tile of the selected NPC, followed by two behind it. */
         internal fun attackLine(source: CoordGrid, target: Npc): List<CoordGrid> =
             attackLine(source, target.coords, target.size)

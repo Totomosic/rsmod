@@ -63,6 +63,15 @@ tasks.register<JavaExec>("prepareObligatorAssets") {
     doFirst { args(source.orNull ?: error("Supply -PobligatorSource=/path/to/licensed/cache-or-pack")) }
 }
 
+tasks.register<JavaExec>("prepareItemAssets") {
+    group = "cache"
+    description = "Prepare the opt-in revision-233 item graphics, projectile and sound overlay."
+    mainClass.set("org.rsmod.server.install.PrepareObligatorAssetsKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    val source = providers.gradleProperty("itemAssetSource")
+    doFirst { args("--item-assets", source.orNull ?: error("Supply -PitemAssetSource=/path/to/licensed/cache-or-pack")) }
+}
+
 tasks.register<JavaExec>("packCache") {
     group = "cache"
     description = "Runs the cache packer task."

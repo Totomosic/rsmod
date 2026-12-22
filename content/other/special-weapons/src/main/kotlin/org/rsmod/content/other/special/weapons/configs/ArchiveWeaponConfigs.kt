@@ -1,6 +1,7 @@
 package org.rsmod.content.other.special.weapons.configs
 
 import org.rsmod.api.combat.commons.styles.AttackStyle
+import org.rsmod.api.config.ItemAssets
 import org.rsmod.api.config.ObligatorVisuals
 import org.rsmod.api.config.refs.params
 import org.rsmod.api.config.refs.stats
@@ -47,6 +48,12 @@ internal object ArchiveWeaponSeqs : SeqReferences() {
                 .associateWith { find("obligator_" + it) }
         else emptyMap()
 
+    val tome =
+        if (ItemAssets.enabled)
+            listOf("ready", "walk", "back", "run", "cast", "flow", "defend", "cast_b", "flow_b")
+                .associateWith { find("zorya_tome_$it") }
+        else emptyMap()
+
     val cast = find("human_castwave_staff")
     val stab = find("human_dhunter_lance_attack")
     val slash = find("human_sword_slash")
@@ -69,6 +76,12 @@ internal object ArchiveWeaponSpots : SpotanimReferences() {
             }
         else emptyList()
 
+    val tome =
+        if (ItemAssets.enabled)
+            listOf("proj", "flow_proj", "hit", "flow_hit", "followup_hit", "flow_cast", "cast", "flow_cast_b", "cast_b")
+                .associateWith { find("zorya_tome_$it") }
+        else emptyMap()
+
     val cast = find("sanguinesti_staff_casting")
     val travel = find("sanguinesti_staff_travel")
     val impact = find("sanguinesti_staff_impact")
@@ -81,13 +94,13 @@ internal object ArchiveWeaponProjs : ProjAnimReferences() {
 internal object ArchiveWeaponProjBuilds : ProjAnimBuilder() {
     init {
         build("zoryas_tome") {
-            startHeight = 172
+            startHeight = if (ItemAssets.enabled) 140 else 172
             endHeight = 124
-            delay = 31
-            angle = 16
+            delay = if (ItemAssets.enabled) 30 else 31
+            angle = if (ItemAssets.enabled) 25 else 16
             lengthAdjustment = 5
-            progress = 64
-            // floor((36 + 5 * distance) / 30): one travel tick at 1-4, two at 5-8.
+            progress = if (ItemAssets.enabled) 75 else 64
+            // Native lands at 35 + 5 * distance cycles, legacy at 36 + 5 * distance. Both give one travel tick at 1-4, two at 5-8.
             // As with Eye of Ayak, damage processing adds one queue tick.
             stepMultiplier = 5
         }
@@ -139,6 +152,7 @@ internal object ArchiveWeaponBuilds : ObjBuilder() {
                 param[params.bas_running] = ArchiveWeaponSeqs.run
                 param[params.defend_anim] = ArchiveWeaponSeqs.staff_block
                 param[params.equipment_sound] = ArchiveWeaponSynths.staff_equip
+                if (ItemAssets.enabled) applyTomeVisuals(charged)
             }
             build(if (charged) "obligator" else "obligator_uncharged") {
                 common("Obligator", charged, false)
@@ -178,7 +192,8 @@ internal object ArchiveWeaponBuilds : ObjBuilder() {
                 if (ObligatorVisuals.enabled) applyObligatorVisuals(charged)
             }
         }
-        // Ascension shards use an existing shard model in this revision.
+        // Vanilla revision 233 has no Ascension shard model. Preserve the original fallback unless
+        // the expanded item overlay (not just the older Obligator overlay) has been prepared.
         build("ascension_shards") {
             name = "Ascension shards"
             desc = "Shards of powerful crystal."
@@ -188,6 +203,15 @@ internal object ArchiveWeaponBuilds : ObjBuilder() {
             yan2d = 54
             xof2d = -1
             yof2d = -1
+            if (ItemAssets.enabled) {
+                // Donor rev 243, obj 34669. Both world and inventory use this untextured model.
+                model = 62111
+                zoom2d = 1800
+                xan2d = 414
+                yan2d = 1944
+                xof2d = 3
+                yof2d = 0
+            }
             stackable = true
             members = true
             cost = 1000
