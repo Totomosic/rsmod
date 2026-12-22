@@ -12519,3 +12519,12 @@
 12525	human_walk_60
 12526	human_eat_withsound
 12527	human_stamp_merge
+15118	obligator_ready
+15119	obligator_walk
+15120	obligator_back
+15121	obligator_run
+15122	obligator_smash
+15123	obligator_thrust
+15130	obligator_smash_1
+15131	obligator_thrust_1
+15133	obligator_block

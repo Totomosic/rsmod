@@ -61,6 +61,7 @@ import org.rsmod.game.proj.ProjAnim
 import org.rsmod.game.type.obj.ObjType
 import org.rsmod.game.type.obj.ObjTypeList
 import org.rsmod.game.type.proj.ProjAnimType
+import org.rsmod.game.type.seq.SeqType
 import org.rsmod.game.type.spot.SpotanimType
 import org.rsmod.game.type.stat.StatType
 import org.rsmod.game.type.synth.SynthType
@@ -202,12 +203,17 @@ constructor(
      * are used.
      */
     public fun playWeaponFx(player: Player, attack: CombatAttack.Melee) {
+        playWeaponFx(player, attack, null)
+    }
+
+    /** Select a body-specific sequence before the animation's priority is applied. */
+    public fun playWeaponFx(player: Player, attack: CombatAttack.Melee, overrideAnim: SeqType?) {
         val weapon = objTypes.getOrNull(attack.weapon)
 
         val fx = MeleeAnimationAndSound.from(attack.stance)
         val (animParam, soundParam, defaultAnim, defaultSound) = fx
 
-        val attackAnim = weapon?.paramOrNull(animParam) ?: defaultAnim
+        val attackAnim = overrideAnim ?: weapon?.paramOrNull(animParam) ?: defaultAnim
         val attackSound = weapon?.paramOrNull(soundParam) ?: defaultSound
 
         player.anim(attackAnim)

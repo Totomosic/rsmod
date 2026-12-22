@@ -136,6 +136,8 @@ public object SeqTypeDecoder {
                     keyframeRangeStart = data.readUnsignedShort()
                     keyframeRangeEnd = data.readUnsignedShort()
                 }
+                // Client vertical offset: consume it here; the raw sequence goes to the client.
+                16 -> data.readByte()
                 17 -> {
                     val keyframeWalkMerge = BooleanArray(256)
                     val count = data.readUnsignedByte().toInt()

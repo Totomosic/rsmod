@@ -3454,3 +3454,7 @@
 3453	vfx_crab_boss_spawn
 3454	vfx_crab_boss_death
 3455	vfx_crab_boss_disintegrate
+4423	obligator_thrust_charged_0
+4424	obligator_thrust_uncharged_0
+4425	obligator_thrust_charged_1
+4426	obligator_thrust_uncharged_1

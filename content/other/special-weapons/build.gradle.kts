@@ -8,6 +8,7 @@ dependencies {
     implementation(projects.api.pluginCommons)
     implementation(projects.api.specials)
     implementation(projects.api.weapons)
+    integrationImplementation(libs.fastutil)
     integrationImplementation(projects.api.combat.combatFormulas)
     integrationImplementation(projects.api.combat.combatScripts)
     integrationImplementation(projects.api.hitPlugin)

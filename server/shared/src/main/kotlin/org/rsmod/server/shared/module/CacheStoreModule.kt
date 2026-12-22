@@ -23,6 +23,7 @@ import org.rsmod.annotations.GameCache
 import org.rsmod.annotations.Js5Cache
 import org.rsmod.annotations.VanillaCache
 import org.rsmod.annotations.XteaFilePath
+import org.rsmod.api.config.ObligatorVisuals
 import org.rsmod.api.parsers.json.Json
 import org.rsmod.game.map.xtea.XteaMap
 import org.rsmod.map.square.MapSquareKey
@@ -88,7 +89,9 @@ object CacheStoreModule : ExtendedModule() {
 
     @Provides
     @VanillaCache
-    fun vanillaCachePath(@CachePath parentDir: Path): Path = parentDir.resolve("vanilla")
+    fun vanillaCachePath(@CachePath parentDir: Path): Path =
+        if (ObligatorVisuals.active(parentDir)) parentDir.resolve(ObligatorVisuals.OVERLAY)
+        else parentDir.resolve("vanilla")
 
     @Provides
     @EnrichedCache

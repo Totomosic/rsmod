@@ -22,6 +22,8 @@ import org.rsmod.api.weapons.WeaponAttackManager
 import org.rsmod.api.weapons.WeaponMap
 import org.rsmod.api.weapons.WeaponRepository
 import org.rsmod.content.other.special.weapons.configs.ArchiveWeaponObjs
+import org.rsmod.content.other.special.weapons.configs.ArchiveWeaponSeqs
+import org.rsmod.content.other.special.weapons.configs.ArchiveWeaponSpots
 import org.rsmod.game.entity.Npc
 import org.rsmod.game.entity.PathingEntity
 import org.rsmod.game.entity.Player
@@ -64,7 +66,7 @@ constructor(
                 hit(npc, attack, thrust, tiles)
             }
             manager.setNextAttackDelay(this, if (smash) 3 else 5)
-            manager.playWeaponFx(this, attack)
+            playObligatorFx(attack, thrust)
             manager.continueCombat(this, target)
             return true
         }
@@ -99,9 +101,21 @@ constructor(
             }
             for (victim in victims) hit(victim, attack, thrust, tiles = 1)
             manager.setNextAttackDelay(this, if (attack.stance == CombatStance.Stance4) 3 else 5)
-            manager.playWeaponFx(this, attack)
+            playObligatorFx(attack, thrust)
             manager.continueCombat(this, target)
             return true
+        }
+
+        private fun ProtectedAccess.playObligatorFx(attack: CombatAttack.Melee, thrust: Boolean) {
+            val alternate =
+                if (player.appearance.bodyType == 1)
+                    ArchiveWeaponSeqs.native[if (thrust) "thrust_1" else "smash_1"]
+                else null
+            manager.playWeaponFx(this, attack, alternate)
+            if (!thrust || ArchiveWeaponSpots.thrust.isEmpty()) return
+            val chargeOffset = if (attack.weapon?.id == ArchiveWeaponObjs.obligator.id) 0 else 1
+            val bodyOffset = if (player.appearance.bodyType == 1) 2 else 0
+            spotanim(ArchiveWeaponSpots.thrust[bodyOffset + chargeOffset])
         }
 
         private fun ProtectedAccess.lineTargets(primary: Npc, line: List<CoordGrid>): List<Npc> {
